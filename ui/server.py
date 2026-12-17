@@ -1,0 +1,226 @@
+﻿from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from config import load_settings, Settings
+from core.agent import Agent
+from core.event_bus import EventBus
+from core.safety import SafetyGate
+from core.state import StateMachine, AssistantState
+from memory.store import MemoryStore
+from tools.registry import ToolRegistry
+from tools.system_tools import register_system_tools
+from tools.memory_tools import register_memory_tools
+from tools.app_tools import register_app_tools
+from tools.web_media_tools import register_web_media_tools
+from tools.vision_tools import register_vision_tools
+from tools.workspace_tools import register_workspace_tools
+from tools.productivity_tools import register_productivity_tools
+from tools.protocols import ProtocolManager, register_protocol_tools
+from tools.watchdogs import register_watchdog_tools
+from tools.rag_tools import register_rag_tools
+from core.mcp_client import MCPClientManager
+
+logger = logging.getLogger(__name__)
+
+
+class UltronRuntime:
+    def __init__(self):
+        self.settings: Settings = load_settings()
+        self.bus = EventBus()
+        self.state = StateMachine(self.bus)
+        self.safety = SafetyGate(self.bus)
+        self.memory = MemoryStore(self.settings.memory_db_path)
+        self.registry = ToolRegistry()
+        register_system_tools(self.registry)
+        register_memory_tools(self.registry, self.memory)
+        register_app_tools(self.registry)
+        register_web_media_tools(self.registry, self.settings)
+        register_vision_tools(self.registry, self.settings)
+        register_workspace_tools(self.registry, self.settings)
+        register_productivity_tools(self.registry, self.settings, self.bus)
+        self.agent = Agent(self.settings, self.bus, self.state, self.registry, self.memory, self.safety)
+        # Milestone 5
+        self.protocol_manager = ProtocolManager('protocols.json', executor=self.agent._execute_tool, registry=self.registry)
+        register_protocol_tools(self.registry, self.protocol_manager)
+        register_watchdog_tools(self.registry, self.bus)
+        register_rag_tools(self.registry, self.settings)
+        try:
+            mcp = MCPClientManager('mcp_servers.json')
+            mcp.start_and_register(self.registry)
+        except Exception as e:
+            logger.warning('MCP init failed (isolated): %s', e)
+        self.clients: list[asyncio.Queue] = []
+        self._server_loop: asyncio.AbstractEventLoop | None = None
+        self._voice_thread: threading.Thread | None = None
+        self._voice_loop = None
+        self._subscribe()
+
+    def _subscribe(self):
+        async def handler(event):
+            await self._broadcast(event)
+            # also emit generic artifact for tool finished
+            if event.get('type') == 'tool_finished':
+                await self._broadcast({'type':'artifact','payload':{'kind':'tool_result','name':event['payload'].get('name'),'result':event['payload'].get('result')}, 'ts': event.get('ts')})
+        self.bus.subscribe('*', handler)
+
+    async def _broadcast(self, event: dict[str, Any]):
+        dead = []
+        for q in list(self.clients):
+            try:
+                loop = self._server_loop
+                if loop and loop.is_running():
+                    loop.call_soon_threadsafe(q.put_nowait, event)
+                else:
+                    q.put_nowait(event)
+            except Exception:
+                dead.append(q)
+        for q in dead:
+            try:
+                self.clients.remove(q)
+            except ValueError:
+                pass
+
+    def start_voice_background(self):
+        if not self.settings.enable_voice:
+            logger.info('Voice disabled by config.')
+            return
+        def run():
+            try:
+                from voice.loop import VoiceLoop
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                self._loop = loop
+                v = VoiceLoop(settings=self.settings, bus=self.bus, state=self.state, registry=self.registry, memory=self.memory, agent=self.agent, safety=self.safety)
+                self._voice_loop = v
+                loop.run_until_complete(v.run())
+            except Exception as e:
+                logger.warning('Voice loop unavailable: %s', e)
+        t = threading.Thread(target=run, daemon=True, name='ultron-voice')
+        t.start()
+        self._voice_thread = t
+
+
+runtime = UltronRuntime()
+app = FastAPI(title='ULTRON HUD')
+STATIC_DIR = Path(__file__).resolve().parent / 'static'
+app.mount('/static', StaticFiles(directory=str(STATIC_DIR)), name='static')
+
+
+@app.get('/')
+async def index():
+    html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
+    return HTMLResponse(html)
+
+
+@app.get('/api/status')
+async def status():
+    return {
+        'state': runtime.state.state.value,
+        'assistant': runtime.settings.assistant_name,
+        'sfx_volume': runtime.settings.sfx_volume,
+        'voice_volume': runtime.settings.voice_volume,
+        'fx_enabled': runtime.settings.fx_enabled,
+    }
+
+
+@app.get('/api/events')
+async def events(request: Request):
+    q: asyncio.Queue = asyncio.Queue()
+    runtime.clients.append(q)
+    # send initial state
+    await q.put({'type':'state_changed','payload':{'from':runtime.state.state.value,'to':runtime.state.state.value,'reason':'init'},'ts':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
+
+    async def gen():
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=15.0)
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ': ping\n\n'
+        finally:
+            try:
+                runtime.clients.remove(q)
+            except ValueError:
+                pass
+
+    return StreamingResponse(gen(), media_type='text/event-stream')
+
+
+@app.post('/api/text')
+async def api_text(req: Request):
+    body = await req.json()
+    text = (body.get('text') or '').strip()
+    if not text:
+        return JSONResponse({'ok': False, 'error': 'empty text'}, status_code=400)
+
+    async def run():
+        try:
+            await runtime.agent.handle_text(text)
+        except Exception as e:
+            await runtime.bus.publish('error', {'message': str(e)})
+    asyncio.create_task(run())
+    return {'ok': True}
+
+
+@app.post('/api/confirm')
+async def api_confirm(req: Request):
+    body = await req.json()
+    req_id = body.get('id')
+    approved = bool(body.get('approved'))
+    ok = runtime.safety.resolve(req_id, approved)
+    return {'ok': ok, 'id': req_id, 'approved': approved}
+
+
+@app.post('/api/settings')
+async def api_settings(req: Request):
+    body = await req.json()
+    if 'sfx_volume' in body:
+        runtime.settings.sfx_volume = max(0.0, min(1.0, float(body['sfx_volume'])))
+    if 'voice_volume' in body:
+        runtime.settings.voice_volume = max(0.0, min(1.0, float(body['voice_volume'])))
+        # update running tts if present
+        try:
+            if runtime._voice_loop and runtime._voice_loop.tts:
+                runtime._voice_loop.tts.voice_volume = runtime.settings.voice_volume
+        except Exception:
+            pass
+    if 'fx_enabled' in body:
+        runtime.settings.fx_enabled = bool(body['fx_enabled'])
+        try:
+            if runtime._voice_loop and runtime._voice_loop.tts:
+                runtime._voice_loop.tts.fx_enabled = runtime.settings.fx_enabled
+        except Exception:
+            pass
+    await runtime.bus.publish('settings_changed', {'sfx_volume': runtime.settings.sfx_volume, 'voice_volume': runtime.settings.voice_volume, 'fx_enabled': runtime.settings.fx_enabled})
+    return {'ok': True, 'sfx_volume': runtime.settings.sfx_volume, 'voice_volume': runtime.settings.voice_volume, 'fx_enabled': runtime.settings.fx_enabled}
+
+
+@app.on_event('startup')
+async def _startup():
+    import os
+    runtime._server_loop = asyncio.get_running_loop()
+    # start voice loop in background thread (non-blocking, degrades cleanly)
+    if os.environ.get('PYTEST_CURRENT_TEST'):
+        return
+    try:
+        runtime.start_voice_background()
+    except Exception as e:
+        logger.warning('Voice startup failed: %s', e)
+
+
+def create_app() -> FastAPI:
+    return app

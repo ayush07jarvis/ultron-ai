@@ -1,0 +1,400 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ULTRON</title>
+  <style>
+    :root{
+      --bg:#0A0A0D; --bg2:#111115; --panel:#141418; --panel2:#101013;
+      --red:#6E142C; --red2:#8F1D3B; --gold:#A6894B; --gold2:#B5985A;
+      --text:#F4F1EA; --muted:#b8b2a8; --line:rgba(166,137,75,.18);
+      --shadow:0 10px 40px rgba(0,0,0,.45);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:radial-gradient(1200px 800px at 50% 30%, #141216 0%, var(--bg) 55%, #050507 100%);color:var(--text);font-family:ui-sans-serif,Segoe UI,Inter,Arial,sans-serif;overflow:hidden}
+    .app{display:grid;grid-template-columns: 340px 1fr 380px;grid-template-rows: 64px 1fr 86px;height:100%;gap:14px;padding:14px}
+    .panel{background:linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.00)), var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);backdrop-filter: blur(4px)}
+    .top{grid-column:1/4;display:flex;align-items:center;justify-content:space-between;padding:0 18px}
+    .brand{display:flex;align-items:center;gap:12px;letter-spacing:.28em;font-weight:700}
+    .brand .dot{width:10px;height:10px;border-radius:50%;background:var(--red2);box-shadow:0 0 18px rgba(143,29,59,.9)}
+    .sub{color:var(--muted);font-size:12px;letter-spacing:.12em}
+    .statepill{padding:8px 12px;border:1px solid rgba(143,29,59,.45);border-radius:999px;color:#f6efe3;font-size:12px;letter-spacing:.16em;background:rgba(110,20,44,.12)}
+    .left,.right{padding:14px;overflow:auto}
+    .center{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+    .orb-wrap{position:relative;width:min(62vh,680px);height:min(62vh,680px);display:flex;align-items:center;justify-content:center}
+    canvas#orb{width:100%;height:100%;}
+    .caption{margin-top:10px;min-height:28px;max-width:80%;text-align:center;color:#efe8db;font-size:15px;letter-spacing:.04em;text-shadow:0 0 18px rgba(0,0,0,.8)}
+    .caption .cursor{display:inline-block;width:8px;height:14px;background:var(--gold2);margin-left:4px;vertical-align:middle;animation:blink 1s infinite}
+    @keyframes blink{50%{opacity:.1}}
+    .hint{position:absolute;top:14px;right:16px;color:rgba(244,241,234,.45);font-size:11px;letter-spacing:.12em}
+    .section-title{font-size:11px;letter-spacing:.2em;color:var(--gold2);margin:4px 0 10px 0;text-transform:uppercase}
+    .card{background:linear-gradient(180deg, rgba(143,29,59,.08), rgba(0,0,0,.0)), #121216;border:1px solid rgba(166,137,75,.14);border-radius:12px;padding:12px;margin-bottom:10px}
+    .card h4{margin:0 0 6px 0;font-size:12px;color:#f2eadf;letter-spacing:.06em}
+    .card pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;color:#ddd4c4;font-family:Consolas,ui-monospace,monospace;max-height:180px;overflow:auto}
+    .meta{font-size:11px;color:var(--muted);margin-bottom:6px}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
+    .row label{font-size:12px;color:#ddd4c4;min-width:72px}
+    input[type=range]{width:100%;accent-color:#8F1D3B}
+    .btn{background:rgba(143,29,59,.16);color:var(--text);border:1px solid rgba(143,29,59,.5);padding:8px 12px;border-radius:10px;cursor:pointer;font-size:12px;letter-spacing:.06em}
+    .btn:hover{background:rgba(143,29,59,.28)}
+    .btn.gold{background:rgba(166,137,75,.10);border-color:rgba(166,137,75,.45)}
+    .btn.ghost{background:transparent;border-color:rgba(244,241,234,.15)}
+    .toggle{display:flex;align-items:center;gap:10px}
+    .toggle input{accent-color:#A6894B;width:16px;height:16px}
+    .bottom{grid-column:1/4;display:flex;align-items:center;gap:12px;padding:12px 16px}
+    .input-wrap{flex:1;display:flex;align-items:center;gap:10px;background:#0f0f13;border:1px solid rgba(166,137,75,.16);border-radius:12px;padding:10px 12px}
+    .input-wrap input{flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px}
+    .kbd{font-size:11px;color:var(--muted);border:1px solid rgba(244,241,234,.15);padding:2px 6px;border-radius:6px}
+    .hidden{display:none !important}
+    .log{font-size:12px;color:#d8d0c2;line-height:1.5;max-height:240px;overflow:auto;white-space:pre-wrap}
+    .statbar{height:8px;background:#1a1a1f;border-radius:999px;overflow:hidden;border:1px solid rgba(255,255,255,.04);margin-top:6px}
+    .statbar > span{display:block;height:100%;background:linear-gradient(90deg,var(--red),var(--gold2));width:0%}
+    .source a{color:#e7d7b3;text-decoration:none}
+    .source a:hover{text-decoration:underline}
+    .confirm{border-color:rgba(166,137,75,.45);box-shadow:0 0 0 1px rgba(166,137,75,.15), 0 0 30px rgba(143,29,59,.15)}
+    .confirm .actions{display:flex;gap:8px;margin-top:10px}
+    .timer{display:inline-flex;gap:8px;align-items:center;padding:6px 10px;border-radius:999px;background:rgba(166,137,75,.1);border:1px solid rgba(166,137,75,.25);font-size:12px;margin:4px 6px 0 0}
+    .small{font-size:11px;color:var(--muted)}
+    @media (max-width: 1100px){.app{grid-template-columns:1fr;grid-template-rows:64px minmax(320px,1fr) auto auto 86px;overflow:auto}.top{grid-column:1}.left{grid-row:4}.right{grid-row:3}.bottom{grid-column:1}.center{min-height:52vh}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top panel">
+      <div class="brand"><span class="dot" id="stateDot"></span>ULTRON <span class="sub">DESKTOP ASSISTANT</span></div>
+      <div style="display:flex;gap:12px;align-items:center">
+        <div class="sub" id="clock"></div>
+        <div class="statepill" id="statePill">IDLE</div>
+      </div>
+    </div>
+
+    <div class="left panel">
+      <div class="section-title">System / Artifacts</div>
+      <div id="statsCard" class="card">
+        <h4>System Telemetry</h4>
+        <div class="small">Waiting for stats...</div>
+        <div class="meta">CPU</div><div class="statbar"><span id="cpuBar"></span></div>
+        <div class="meta" style="margin-top:8px">RAM</div><div class="statbar"><span id="ramBar"></span></div>
+        <div class="meta" style="margin-top:8px">DISK</div><div class="statbar"><span id="diskBar"></span></div>
+        <div id="statsText" class="small" style="margin-top:10px"></div>
+      </div>
+      <div class="section-title">Timers</div>
+      <div id="timers" class="card"><div class="small">No active timers.</div></div>
+      <div class="section-title">Event Log</div>
+      <div class="card"><div id="log" class="log"></div></div>
+    </div>
+
+    <div class="center panel">
+      <div class="hint">Press <span class="kbd">/</span> for text input</div>
+      <div class="orb-wrap"><canvas id="orb" width="1200" height="1200"></canvas></div>
+      <div class="caption" id="caption">Standing by.<span class="cursor"></span></div>
+    </div>
+
+    <div class="right panel">
+      <div class="section-title">Safety / Confirmation</div>
+      <div id="confirmCard" class="card confirm hidden">
+        <h4>Confirmation Required</h4>
+        <div class="meta" id="confirmMeta"></div>
+        <pre id="confirmPreview"></pre>
+        <div class="actions">
+          <button class="btn" id="allowBtn">Allow</button>
+          <button class="btn ghost" id="denyBtn">Deny</button>
+        </div>
+      </div>
+      <div id="noConfirm" class="card"><div class="small">No pending confirmations.</div></div>
+
+      <div class="section-title">Artifact Drawer</div>
+      <div id="artifacts"></div>
+
+      <div class="section-title">Audio Controls</div>
+      <div class="card">
+        <div class="row"><label>SFX VOL</label><input id="sfxVol" type="range" min="0" max="100" value="35"><span id="sfxVal" class="small">35%</span></div>
+        <div class="row"><label>VOICE VOL</label><input id="voiceVol" type="range" min="0" max="100" value="85"><span id="voiceVal" class="small">85%</span></div>
+        <div class="row toggle"><label>ULTRON FX</label><input id="fxToggle" type="checkbox"><span id="fxVal" class="small">OFF</span></div>
+      </div>
+    </div>
+
+    <div class="bottom panel">
+      <div class="small">TEXT FALLBACK</div>
+      <div class="input-wrap" id="inputWrap">
+        <span class="kbd">/</span>
+        <input id="textInput" placeholder="Type a command for ULTRON..." autocomplete="off" />
+      </div>
+      <button class="btn gold" id="sendBtn">Send</button>
+      <button class="btn ghost" id="hideInputBtn">Hide</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const statePill = document.getElementById('statePill');
+  const caption = document.getElementById('caption');
+  const logEl = document.getElementById('log');
+  const artifacts = document.getElementById('artifacts');
+  const confirmCard = document.getElementById('confirmCard');
+  const noConfirm = document.getElementById('noConfirm');
+  const confirmMeta = document.getElementById('confirmMeta');
+  const confirmPreview = document.getElementById('confirmPreview');
+  let currentState = 'IDLE';
+  let pendingConfirm = null;
+  let captionText = 'Standing by.';
+  const timers = new Map();
+
+  function setCaption(text) {
+    captionText = text || '';
+    caption.innerHTML = escapeHtml(captionText) + '<span class="cursor"></span>';
+  }
+  function escapeHtml(s){return (s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
+  function log(msg){
+    const t = new Date().toLocaleTimeString();
+    logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent;
+  }
+  function setState(s){
+    currentState = s || 'IDLE';
+    statePill.textContent = currentState;
+    const colors = {IDLE:'#6E142C', LISTENING:'#8F1D3B', THINKING:'#A6894B', SPEAKING:'#B5985A', AWAITING_CONFIRMATION:'#A6894B'};
+    document.getElementById('stateDot').style.background = colors[currentState] || '#6E142C';
+  }
+
+  // Clock
+  setInterval(()=>{ document.getElementById('clock').textContent = new Date().toLocaleString(); }, 1000);
+
+  // SSE
+  function connect(){
+    const es = new EventSource('/api/events');
+    es.onmessage = (e) => {
+      try { handleEvent(JSON.parse(e.data)); } catch(err) { console.error(err); }
+    };
+    es.onerror = () => { log('SSE reconnecting...'); };
+  }
+
+  function handleEvent(ev){
+    const type = ev.type;
+    const p = ev.payload || {};
+    if(type === 'state_changed'){ setState(p.to || 'IDLE'); log(`state: ${p.from} -> ${p.to}`); }
+    else if(type === 'partial_transcript'){ if(p.final) { setCaption('Heard: ' + p.text); log('you: ' + p.text); } }
+    else if(type === 'assistant_text'){ setCaption(p.text || ''); log('ultron: ' + (p.text||'')); }
+    else if(type === 'tool_started'){ log(`tool started: ${p.name}`); }
+    else if(type === 'tool_finished'){ log(`tool finished: ${p.name}`); renderToolArtifact(p); }
+    else if(type === 'artifact'){ /* generic */ }
+    else if(type === 'timer_done'){ addTimerChip(p); log(`timer done: ${p.label}`); setCaption(`Timer done: ${p.label}`); }
+    else if(type === 'confirmation_request'){ showConfirmation(p); setState('AWAITING_CONFIRMATION'); }
+    else if(type === 'error'){ log('error: ' + (p.message||'')); }
+    else if(type === 'settings_changed'){ syncSettings(p); }
+  }
+
+  function renderToolArtifact(p){
+    const name = p.name || 'tool';
+    const result = p.result;
+    if(name === 'get_system_stats' && result && typeof result === 'object'){
+      const cpu = Number(result.cpu_percent||0), ram=Number(result.ram_percent||0), disk=Number(result.disk_percent||0);
+      document.getElementById('cpuBar').style.width = cpu+'%';
+      document.getElementById('ramBar').style.width = ram+'%';
+      document.getElementById('diskBar').style.width = disk+'%';
+      document.getElementById('statsText').textContent = `CPU ${cpu}% | RAM ${ram}% (${result.ram_used_gb}/${result.ram_total_gb} GB) | Disk ${disk}% (${result.disk_used_gb}/${result.disk_total_gb} GB)`;
+      return;
+    }
+    const card = document.createElement('div'); card.className='card';
+    const h = document.createElement('h4'); h.textContent = name; card.appendChild(h);
+    // web search special
+    if(name === 'web_search' && result && Array.isArray(result.results)){
+      result.results.slice(0,5).forEach(r => {
+        const d = document.createElement('div'); d.className='source';
+        const a = document.createElement('a'); a.href = r.href || r.url || '#'; a.target='_blank'; a.textContent = r.title || r.href || r.url || 'result';
+        d.appendChild(a);
+        const s = document.createElement('div'); s.className='small'; s.textContent = (r.body || r.snippet || r.description || '').slice(0,140);
+        d.appendChild(s); card.appendChild(d);
+      });
+    } else if (name === 'write_note' || name === 'read_file' || name === 'search_files') {
+      const pre = document.createElement('pre'); pre.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2); card.appendChild(pre);
+      const btn = document.createElement('button'); btn.className='btn ghost'; btn.textContent='Copy'; btn.onclick=()=>navigator.clipboard.writeText(pre.textContent); card.appendChild(btn);
+    } else {
+      const pre = document.createElement('pre'); pre.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2); card.appendChild(pre);
+    }
+    artifacts.prepend(card);
+    while(artifacts.children.length > 12) artifacts.removeChild(artifacts.lastChild);
+  }
+
+  function addTimerChip(p){
+    const wrap = document.getElementById('timers');
+    if(wrap.querySelector('.small')) wrap.innerHTML='';
+    const chip = document.createElement('div'); chip.className='timer';
+    const end = Date.now() + ((p.seconds||0)*1000);
+    chip.textContent = `${p.label || 'Timer'}: done`;
+    wrap.prepend(chip);
+  }
+
+  function showConfirmation(p){
+    pendingConfirm = p;
+    confirmMeta.textContent = `Action: ${p.action} | Tier ${p.tier} | Voice approval: ${p.voice_allowed ? 'allowed' : 'HUD only'}`;
+    confirmPreview.textContent = JSON.stringify(p.preview || {}, null, 2);
+    confirmCard.classList.remove('hidden');
+    noConfirm.classList.add('hidden');
+  }
+  function hideConfirmation(){
+    pendingConfirm = null;
+    confirmCard.classList.add('hidden');
+    noConfirm.classList.remove('hidden');
+  }
+
+  document.getElementById('allowBtn').onclick = async () => {
+    if(!pendingConfirm) return;
+    await fetch('/api/confirm', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: pendingConfirm.id, approved:true})});
+    log('confirmation: allowed'); hideConfirmation();
+  };
+  document.getElementById('denyBtn').onclick = async () => {
+    if(!pendingConfirm) return;
+    await fetch('/api/confirm', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: pendingConfirm.id, approved:false})});
+    log('confirmation: denied'); hideConfirmation();
+  };
+
+  // Text input
+  const input = document.getElementById('textInput');
+  async function sendText(){
+    const text = input.value.trim(); if(!text) return;
+    input.value='';
+    log('you: ' + text);
+    await fetch('/api/text', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
+  }
+  document.getElementById('sendBtn').onclick = sendText;
+  input.addEventListener('keydown', (e)=>{ if(e.key==='Enter') sendText(); });
+  document.getElementById('hideInputBtn').onclick = ()=>{ document.querySelector('.bottom').classList.toggle('hidden'); };
+
+  window.addEventListener('keydown', (e)=>{
+    if(e.key === '/' && document.activeElement !== input){ e.preventDefault(); document.querySelector('.bottom').classList.remove('hidden'); input.focus(); }
+    if(e.key === 'Escape' && document.activeElement === input){ input.blur(); }
+  });
+
+  // settings
+  async function pushSettings(){
+    const sfx = Number(document.getElementById('sfxVol').value)/100;
+    const voice = Number(document.getElementById('voiceVol').value)/100;
+    const fx = document.getElementById('fxToggle').checked;
+    document.getElementById('sfxVal').textContent = Math.round(sfx*100)+'%';
+    document.getElementById('voiceVal').textContent = Math.round(voice*100)+'%';
+    document.getElementById('fxVal').textContent = fx ? 'ON' : 'OFF';
+    await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({sfx_volume:sfx, voice_volume:voice, fx_enabled:fx})});
+  }
+  document.getElementById('sfxVol').addEventListener('input', pushSettings);
+  document.getElementById('voiceVol').addEventListener('input', pushSettings);
+  document.getElementById('fxToggle').addEventListener('change', pushSettings);
+
+  async function loadStatus(){
+    try{
+      const r = await fetch('/api/status'); const s = await r.json();
+      setState(s.state || 'IDLE');
+      document.getElementById('sfxVol').value = Math.round((s.sfx_volume||0.35)*100);
+      document.getElementById('voiceVol').value = Math.round((s.voice_volume||0.85)*100);
+      document.getElementById('fxToggle').checked = !!s.fx_enabled;
+      document.getElementById('sfxVal').textContent = document.getElementById('sfxVol').value+'%';
+      document.getElementById('voiceVal').textContent = document.getElementById('voiceVol').value+'%';
+      document.getElementById('fxVal').textContent = s.fx_enabled ? 'ON':'OFF';
+    }catch(e){ log('status load failed'); }
+  }
+
+  // Orb canvas
+  const canvas = document.getElementById('orb');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height, cx=W/2, cy=H/2;
+  function R(a,b){return a + Math.random()*(b-a);}
+
+  // 128 filaments
+  const filaments = Array.from({length:128}, (_,i)=>{
+    const angle = (i/128)*Math.PI*2;
+    return {angle, len: R(180, 320), phase:R(0,Math.PI*2), speed:R(0.004,0.012), wobble:R(8,28)};
+  });
+
+  function stateParams(){
+    switch(currentState){
+      case 'LISTENING': return {coreR:120, pulse:0.18, speed:1.6, red:'#B31E45', gold:'#C7A45A', corona:1.15, lissa:1.0};
+      case 'THINKING': return {coreR:108, pulse:0.10, speed:2.6, red:'#8F1D3B', gold:'#D6B46A', corona:0.95, lissa:1.8};
+      case 'SPEAKING': return {coreR:128, pulse:0.24, speed:2.0, red:'#C4254D', gold:'#E0C07A', corona:1.25, lissa:1.3};
+      case 'AWAITING_CONFIRMATION': return {coreR:118, pulse:0.14, speed:1.0, red:'#A6894B', gold:'#F0D68A', corona:1.0, lissa:0.8};
+      default: return {coreR:110, pulse:0.08, speed:0.8, red:'#6E142C', gold:'#A6894B', corona:1.0, lissa:0.7};
+    }
+  }
+
+  let t = 0;
+  function draw(){
+    t += 0.016;
+    const p = stateParams();
+    ctx.clearRect(0,0,W,H);
+    // background glow
+    const g = ctx.createRadialGradient(cx,cy,20,cx,cy,420);
+    g.addColorStop(0, 'rgba(143,29,59,0.20)');
+    g.addColorStop(0.35, 'rgba(110,20,44,0.10)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // corona filaments
+    for(let i=0;i<filaments.length;i++){
+      const f = filaments[i];
+      const a = f.angle + Math.sin(t*f.speed*p.speed + f.phase)*0.03;
+      const base = 170 * p.corona;
+      const len = base + f.len*0.25 + Math.sin(t*1.8*p.speed + f.phase)*f.wobble*p.corona;
+      const x1 = cx + Math.cos(a)*(p.coreR+18);
+      const y1 = cy + Math.sin(a)*(p.coreR+18);
+      const x2 = cx + Math.cos(a)*(p.coreR+18+len);
+      const y2 = cy + Math.sin(a)*(p.coreR+18+len);
+      const alpha = 0.08 + (i%5===0?0.08:0) + (Math.sin(t*2+f.phase)+1)*0.03;
+      ctx.strokeStyle = `rgba(166,137,75,${alpha.toFixed(3)})`;
+      ctx.lineWidth = (i%8===0)?1.8:0.8;
+      ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    }
+
+    // outer ring
+    ctx.save();
+    ctx.strokeStyle='rgba(166,137,75,0.22)'; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(cx,cy,p.coreR+210*p.corona,0,Math.PI*2); ctx.stroke();
+    ctx.strokeStyle='rgba(143,29,59,0.25)';
+    ctx.beginPath(); ctx.arc(cx,cy,p.coreR+150*p.corona,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+
+    // Lissajous core (dual polar)
+    function liss(scale, aMul, bMul, phase, color, width, alpha){
+      ctx.save();
+      ctx.beginPath();
+      for(let i=0;i<=720;i++){
+        const ang = (i/720)*Math.PI*2;
+        const r = scale * (0.72 + 0.28*Math.sin(aMul*ang + t*p.lissa + phase)) * (1 + p.pulse*Math.sin(t*2.2*p.speed));
+        const x = cx + Math.cos(ang + 0.15*Math.sin(t*0.7)) * r * (0.85 + 0.15*Math.cos(bMul*ang + phase));
+        const y = cy + Math.sin(ang + 0.15*Math.cos(t*0.6)) * r * (0.85 + 0.15*Math.sin(bMul*ang + phase*0.7));
+        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle=color; ctx.globalAlpha=alpha; ctx.lineWidth=width; ctx.stroke();
+      ctx.globalAlpha=alpha*0.25; ctx.fillStyle=color; ctx.fill();
+      ctx.restore();
+    }
+    liss(p.coreR*1.05, 3, 2, 0.0, p.red, 2.2, 0.95);
+    liss(p.coreR*0.82, 5, 4, Math.PI/2, p.gold, 1.4, 0.75);
+    liss(p.coreR*0.58, 2, 3, Math.PI/3, '#F4F1EA', 0.8, 0.18);
+
+    // core center
+    const coreG = ctx.createRadialGradient(cx,cy,0,cx,cy,p.coreR*0.9);
+    coreG.addColorStop(0,'rgba(244,241,234,0.10)');
+    coreG.addColorStop(0.25,'rgba(143,29,59,0.35)');
+    coreG.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=coreG; ctx.beginPath(); ctx.arc(cx,cy,p.coreR*0.9,0,Math.PI*2); ctx.fill();
+
+    // ring ticks
+    for(let i=0;i<96;i++){
+      const a=(i/96)*Math.PI*2 + t*0.05*p.speed;
+      const r1=p.coreR+18, r2=r1 + (i%8===0?18:8);
+      ctx.strokeStyle = i%8===0 ? 'rgba(166,137,75,0.45)' : 'rgba(143,29,59,0.35)';
+      ctx.lineWidth = i%8===0?1.4:0.7;
+      ctx.beginPath(); ctx.moveTo(cx+Math.cos(a)*r1,cy+Math.sin(a)*r1); ctx.lineTo(cx+Math.cos(a)*r2,cy+Math.sin(a)*r2); ctx.stroke();
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  loadStatus();
+  connect();
+  draw();
+  setCaption('Standing by.');
+})();
+</script>
+</body>
+</html>

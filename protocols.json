@@ -1,0 +1,27 @@
+﻿{
+  "protocols": {
+    "gaming_protocol": {
+      "description": "Prepare system for gaming: show stats and open Steam.",
+      "steps": [
+        {"tool": "get_system_stats", "args": {}},
+        {"tool": "open_application", "args": {"name": "steam"}}
+      ]
+    },
+    "dev_mode": {
+      "description": "Developer setup: open VS Code, terminal, and show workspace files.",
+      "steps": [
+        {"tool": "open_application", "args": {"name": "vscode"}},
+        {"tool": "open_application", "args": {"name": "terminal"}},
+        {"tool": "list_files", "args": {"path": "."}}
+      ]
+    },
+    "night_protocol": {
+      "description": "Wind down: lower volume/brightness and set a reminder.",
+      "steps": [
+        {"tool": "set_volume", "args": {"level": 20}},
+        {"tool": "set_brightness", "args": {"level": 30}},
+        {"tool": "add_reminder", "args": {"text": "Night protocol activated. Wrap up for the day.", "when": "tonight"}}
+      ]
+    }
+  }
+}

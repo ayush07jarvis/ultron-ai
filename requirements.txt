@@ -1,0 +1,40 @@
+# Core
+python-dotenv>=1.0.1
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+psutil>=5.9.8
+
+# LLM (OpenAI-compatible client; works with Gemini/OpenAI/Ollama endpoints)
+openai>=1.40.0
+
+# Voice (Milestone 2) - optional at runtime, degrade gracefully
+edge-tts>=6.1.12
+sounddevice>=0.4.7
+numpy>=1.26.4
+miniaudio>=1.61
+webrtcvad>=2.0.10
+setuptools>=70.0.0
+faster-whisper>=1.0.3
+pynput>=1.7.7
+
+# Windows media ducking (optional)
+pycaw>=20240210; platform_system=="Windows"
+comtypes>=1.4.5; platform_system=="Windows"
+
+# Web / media (Milestone 3)
+requests>=2.32.0
+beautifulsoup4>=4.12.3
+duckduckgo-search>=6.2.0
+
+# Vision (Milestone 3)
+mss>=9.0.1
+Pillow>=10.4.0
+
+# HUD (Milestone 4)
+fastapi>=0.111.0
+uvicorn>=0.30.0
+python-multipart>=0.0.9
+pywebview>=5.1; platform_system=="Windows"
+
+# Tests
+pytest>=8.2.0
