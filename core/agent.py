@@ -53,7 +53,11 @@ class Agent:
             return None
         try:
             from openai import OpenAI
-            kwargs = {'api_key': self.settings.llm_api_key}
+            kwargs = {
+                'api_key': self.settings.llm_api_key,
+                'timeout': 20.0,
+                'max_retries': 0,
+            }
             if self.settings.llm_base_url:
                 kwargs['base_url'] = self.settings.llm_base_url
             self._client = OpenAI(**kwargs)
@@ -69,7 +73,7 @@ class Agent:
             from openai import OpenAI
             base = (getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').rstrip('/')
             # Ollama OpenAI-compatible endpoint
-            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1'}
+            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': 20.0, 'max_retries': 0}
             self._ollama_client = OpenAI(**kwargs)
             return self._ollama_client
         except Exception as e:
@@ -342,8 +346,12 @@ class Agent:
                     await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
                     messages.append({'role': 'tool', 'tool_call_id': tc.id, 'content': json.dumps(result, ensure_ascii=False)})
                 continue
-            final = (msg.content or '').strip() or 'Done.'
-            return final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
+            content = (msg.content or '').strip()
+            finish_reason = getattr(resp.choices[0], 'finish_reason', None)
+            if not content:
+                # Empty content is a hard failure (common when model burns tokens on hidden reasoning).
+                raise RuntimeError(f'LLM returned empty content (finish_reason={finish_reason})')
+            return content, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
         return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
 
     async def handle_text(self, text: str) -> AgentResponse:
