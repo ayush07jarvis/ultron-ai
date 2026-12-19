@@ -17,9 +17,10 @@ logger = logging.getLogger(__name__)
 
 
 class ProductivityManager:
-    def __init__(self, settings: Settings, bus: EventBus | None = None):
+    def __init__(self, settings: Settings, bus: EventBus | None = None, focus_shield=None):
         self.settings = settings
         self.bus = bus
+        self.focus_shield = focus_shield
         self._timers: dict[str, threading.Timer] = {}
         self._reminders: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -27,6 +28,19 @@ class ProductivityManager:
     def _publish(self, event_type: str, payload: dict[str, Any]):
         if not self.bus:
             return
+        # Focus shield: hold non-urgent proactive alerts
+        if self.focus_shield and event_type == 'assistant_text' and payload.get('proactive', True):
+            try:
+                if self.focus_shield.hold_alert('timer' if 'Timer' in str(payload.get('text','')) else 'reminder', payload):
+                    # still emit a silent artifact/state for HUD, but skip spoken alert text
+                    try:
+                        loop = asyncio.get_running_loop()
+                        loop.create_task(self.bus.publish('proactive_held', {'kind': 'productivity', 'payload': payload}))
+                    except RuntimeError:
+                        pass
+                    return
+            except Exception:
+                pass
         try:
             loop = asyncio.get_running_loop()
             loop.create_task(self.bus.publish(event_type, payload))
@@ -87,8 +101,8 @@ class ProductivityManager:
         return {'ok': True, 'to': to, 'subject': subject}
 
 
-def register_productivity_tools(registry: ToolRegistry, settings: Settings, bus: EventBus | None = None) -> ProductivityManager:
-    pm = ProductivityManager(settings, bus)
+def register_productivity_tools(registry: ToolRegistry, settings: Settings, bus: EventBus | None = None, focus_shield=None) -> ProductivityManager:
+    pm = ProductivityManager(settings, bus, focus_shield=focus_shield)
 
     registry.register(Tool(name='set_timer', description='Set a background timer in seconds.', parameters={'type':'object','properties':{'seconds':{'type':'integer','minimum':1},'label':{'type':'string','default':'Timer'}},'required':['seconds'],'additionalProperties':False}, handler=pm.set_timer, tier=1))
     registry.register(Tool(name='cancel_all_timers', description='Cancel all active timers.', parameters={'type':'object','properties':{},'additionalProperties':False}, handler=pm.cancel_all_timers, tier=1))

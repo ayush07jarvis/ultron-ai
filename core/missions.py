@@ -125,12 +125,13 @@ class MissionStore:
 
 
 class MissionManager:
-    def __init__(self, store: MissionStore, bus: EventBus, tool_executor: Callable[[str, dict[str, Any]], Awaitable[Any]], tool_tier_lookup: Callable[[str], int]):
+    def __init__(self, store: MissionStore, bus: EventBus, tool_executor: Callable[[str, dict[str, Any]], Awaitable[Any]], tool_tier_lookup: Callable[[str], int], focus_shield=None):
         self.store = store
         self.bus = bus
         self.tool_executor = tool_executor
         self.tool_tier_lookup = tool_tier_lookup
-        self._tasks: dict[str, asyncio.Task] = {}
+        self.focus_shield = focus_shield
+        self._tasks: dict[int, asyncio.Task] = {}
         self._cancel_flags: set[str] = set()
         self._pause_flags: set[str] = set()
 
@@ -138,6 +139,15 @@ class MissionManager:
         mission = self.store.get_mission(mission_id)
         if mission:
             await self.bus.publish('mission_updated', mission)
+            try:
+                st = (mission.get('status') or '').lower()
+                if st in {'completed', 'failed'} and getattr(self, 'focus_shield', None) and self.focus_shield.is_active():
+                    goal = (mission.get('goal') or 'Mission')
+                    msg = f"Mission {'completed' if st=='completed' else 'failed'}: {goal}"
+                    self.focus_shield.hold_alert('mission_' + st, {'text': msg, 'mission_id': mission_id, 'status': st, 'proactive': True})
+                    await self.bus.publish('proactive_held', {'kind': 'mission', 'payload': {'text': msg, 'mission_id': mission_id}})
+            except Exception:
+                pass
         return mission
 
     def _plan_steps_fallback(self, goal: str) -> list[dict[str, Any]]:

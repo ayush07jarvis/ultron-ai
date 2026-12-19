@@ -15,8 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 class WatchdogManager:
-    def __init__(self, bus: EventBus | None = None):
+    def __init__(self, bus: EventBus | None = None, focus_shield=None):
         self.bus = bus
+        self.focus_shield = focus_shield
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -24,6 +25,21 @@ class WatchdogManager:
         if not self.bus:
             logger.info('Watchdog event %s: %s', event_type, payload)
             return
+        # Focus shield: hold non-urgent proactive alerts (watchdogs)
+        if self.focus_shield and event_type == 'assistant_text' and payload.get('proactive', True):
+            try:
+                if self.focus_shield.hold_alert('watchdog', payload):
+                    try:
+                        loop = asyncio.get_running_loop()
+                        loop.create_task(self.bus.publish('proactive_held', {'kind': 'watchdog', 'payload': payload}))
+                    except RuntimeError:
+                        try:
+                            asyncio.run(self.bus.publish('proactive_held', {'kind': 'watchdog', 'payload': payload}))
+                        except Exception:
+                            pass
+                    return
+            except Exception:
+                pass
         try:
             loop = asyncio.get_running_loop()
             loop.create_task(self.bus.publish(event_type, payload))
@@ -44,7 +60,7 @@ class WatchdogManager:
                     seen = True
                 elif seen:
                     msg = f'Process exited: {name}'
-                    self._publish('assistant_text', {'text': msg, 'fast_lane': True})
+                    self._publish('assistant_text', {'text': msg, 'fast_lane': True, 'proactive': True})
                     self._publish('artifact', {'kind':'watchdog','watch':'process_exit','process':name,'message':msg})
                     return
                 time.sleep(max(0.5, poll_seconds))
@@ -68,7 +84,7 @@ class WatchdogManager:
                         value = psutil.disk_usage('/').percent
                     if value is not None and value >= threshold:
                         msg = f'Warning: {metric.upper()} usage is {value}%, above {threshold}%.'
-                        self._publish('assistant_text', {'text': msg, 'fast_lane': True})
+                        self._publish('assistant_text', {'text': msg, 'fast_lane': True, 'proactive': True})
                         self._publish('artifact', {'kind':'watchdog','watch':'system_threshold','metric':metric,'value':value,'threshold':threshold,'message':msg})
                         return
                 except Exception as e:
@@ -84,8 +100,8 @@ class WatchdogManager:
         self._stop.set()
 
 
-def register_watchdog_tools(registry: ToolRegistry, bus: EventBus | None = None) -> WatchdogManager:
-    wm = WatchdogManager(bus)
+def register_watchdog_tools(registry: ToolRegistry, bus: EventBus | None = None, focus_shield=None) -> WatchdogManager:
+    wm = WatchdogManager(bus, focus_shield=focus_shield)
     registry.register(Tool(name='watch_process_exit', description='Watch a process and alert when it exits.', parameters={'type':'object','properties':{'process_name':{'type':'string'},'poll_seconds':{'type':'number','default':2.0}},'required':['process_name'],'additionalProperties':False}, handler=wm.watch_process_exit, tier=1))
     registry.register(Tool(name='watch_system_threshold', description='Watch CPU/RAM/Disk and alert when threshold is crossed.', parameters={'type':'object','properties':{'metric':{'type':'string','enum':['cpu','ram','disk'],'default':'ram'},'threshold_percent':{'type':'integer','default':85},'poll_seconds':{'type':'number','default':5.0}},'additionalProperties':False}, handler=wm.watch_system_threshold, tier=1))
     return wm

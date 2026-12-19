@@ -25,9 +25,15 @@ from tools.protocols import ProtocolManager, register_protocol_tools
 from tools.watchdogs import register_watchdog_tools
 from tools.rag_tools import register_rag_tools
 from tools.mission_tools import register_mission_tools
-from core.mcp_client import MCPClientManager
+from tools.timeline_tools import register_timeline_tools
+from tools.briefing_tools import register_briefing_tools
+from core.briefing import BriefingManager
+from core.mcp_supervisor import MCPClientManager
+from core.focus_shield import FocusShield
 from core.telegram_bridge import TelegramBridge
 from core.missions import MissionStore, MissionManager
+from memory.timeline import PrivacyController, TimelineStore, TimelineSampler
+from memory.episodic import EpisodicMemory
 
 
 def setup_logging() -> None:
@@ -43,24 +49,41 @@ def build_runtime():
     state = StateMachine(bus)
     safety = SafetyGate(bus)
     memory = MemoryStore(settings.memory_db_path)
+    privacy = PrivacyController(bus)
+    timeline_store = TimelineStore(settings.memory_db_path)
+    episodic = EpisodicMemory(settings.memory_db_path, bus=bus)
+    focus_shield = FocusShield(bus=bus, enabled=settings.focus_shield_enabled,
+                               call_processes=[x.strip() for x in settings.focus_shield_processes.split(',') if x.strip()])
     registry = ToolRegistry()
     register_system_tools(registry)
     register_memory_tools(registry, memory)
     register_app_tools(registry)
     register_web_media_tools(registry, settings)
-    register_vision_tools(registry, settings)
+    register_vision_tools(registry, settings, privacy=privacy)
     register_workspace_tools(registry, settings)
-    register_productivity_tools(registry, settings, bus)
+    productivity = register_productivity_tools(registry, settings, bus, focus_shield=focus_shield)
     agent = Agent(settings=settings, bus=bus, state=state, registry=registry, memory=memory, safety=safety)
+    agent.productivity = productivity
+    agent.focus_shield = focus_shield
+    agent.privacy_controller = privacy
+    agent.timeline_store = timeline_store
+    agent.episodic_memory = episodic
 
     # Milestone 5: protocols, watchdogs, RAG, MCP
     protocol_manager = ProtocolManager('protocols.json', executor=agent._execute_tool, registry=registry)
     register_protocol_tools(registry, protocol_manager)
-    register_watchdog_tools(registry, bus)
+    try:
+        from tools.skill_forge import register_skill_forge_tools
+        register_skill_forge_tools(registry, protocol_manager)
+        agent.protocol_manager = protocol_manager
+    except Exception as e:
+        logging.getLogger(__name__).warning('Skill forge init failed (isolated): %s', e)
+    register_watchdog_tools(registry, bus, focus_shield=focus_shield)
     register_rag_tools(registry, settings)
     try:
-        mcp = MCPClientManager('mcp_servers.json')
+        mcp = MCPClientManager('mcp_servers.json', bus=bus)
         mcp.start_and_register(registry)
+        agent.mcp_manager = mcp
     except Exception as e:
         logging.getLogger(__name__).warning('MCP init failed (isolated): %s', e)
 
@@ -78,12 +101,43 @@ def build_runtime():
             bus=bus,
             tool_executor=agent._execute_tool,
             tool_tier_lookup=lambda name: (registry.get(name).tier if registry.get(name) else 1),
+            focus_shield=focus_shield,
         )
         register_mission_tools(registry, mission_manager, agent=agent)
         agent.mission_manager = mission_manager
         agent.mission_store = mission_store
     except Exception as e:
         logging.getLogger(__name__).warning('Mission system init failed (isolated): %s', e)
+
+    try:
+        briefing = BriefingManager(
+            db_path=settings.memory_db_path,
+            bus=bus,
+            enabled=settings.daily_briefing_enabled,
+            reminder_provider=lambda: (agent.productivity.list_reminders() if getattr(agent, 'productivity', None) else []),
+            mission_store=getattr(agent, 'mission_store', None),
+        )
+        register_briefing_tools(registry, briefing)
+        agent.briefing = briefing
+    except Exception as e:
+        logging.getLogger(__name__).warning('Briefing init failed (isolated): %s', e)
+
+    try:
+        register_timeline_tools(registry, timeline_store, privacy, episodic, memory)
+        sampler = TimelineSampler(timeline_store, privacy, interval_seconds=settings.timeline_interval_seconds, retention_hours=settings.timeline_retention_hours)
+        if settings.timeline_enabled:
+            sampler.start()
+        agent.timeline_sampler = sampler
+        async def _on_state_changed(ev):
+            await episodic.on_state_changed(ev, memory)
+        bus.subscribe('state_changed', _on_state_changed)
+    except Exception as e:
+        logging.getLogger(__name__).warning('Timeline/episodic init failed (isolated): %s', e)
+
+    try:
+        focus_shield.start()
+    except Exception as e:
+        logging.getLogger(__name__).warning('Focus shield start failed (isolated): %s', e)
 
     return settings, bus, state, memory, registry, agent, safety
 
@@ -162,7 +216,7 @@ async def run_voice_mode() -> int:
         memory.close()
 
 
-def run_hud_mode(open_browser: bool = False) -> int:
+def run_hud_mode(open_browser: bool = False, tray: bool = False) -> int:
     # HUD server owns its own runtime
     try:
         import uvicorn
@@ -186,6 +240,110 @@ def run_hud_mode(open_browser: bool = False) -> int:
     # wait briefly for server
     time.sleep(1.5)
 
+    window = {'obj': None, 'visible': True}
+
+    def _show():
+        w = window.get('obj')
+        if w:
+            try:
+                w.show()
+                window['visible'] = True
+                return
+            except Exception:
+                pass
+        try:
+            webbrowser.open(url)
+            window['visible'] = True
+        except Exception:
+            pass
+
+    def _hide():
+        w = window.get('obj')
+        if w:
+            try:
+                w.hide()
+                window['visible'] = False
+            except Exception:
+                pass
+
+    def _toggle_hud():
+        if window.get('visible'):
+            _hide()
+        else:
+            _show()
+
+    def _toggle_privacy():
+        try:
+            asyncio.run(runtime.privacy.set_privacy_mode(not runtime.privacy.is_private(), reason='tray'))
+        except Exception:
+            pass
+
+    def _toggle_focus():
+        try:
+            runtime.focus_shield.toggle_manual_dnd()
+        except Exception:
+            pass
+
+    def _toggle_voiceprint():
+        try:
+            cur = getattr(runtime.voiceprint, 'mode', 'off')
+            modes = ['off', 'confirm_only', 'strict']
+            nxt = modes[(modes.index(cur) + 1) % len(modes)] if cur in modes else 'confirm_only'
+            runtime.voiceprint.mode = nxt
+            if hasattr(runtime, 'voice_loop') and runtime.voice_loop:
+                runtime.voice_loop.voiceprint.mode = nxt
+            asyncio.run(runtime.bus.publish('voiceprint_status', runtime.voiceprint.status_payload(None)))
+        except Exception:
+            pass
+
+    def _reload_protocols():
+        try:
+            res = runtime.protocol_manager.reload()
+            try:
+                asyncio.run(runtime.bus.publish('assistant_text', {'text': f"Reloaded {res.get('count',0)} protocols.", 'fast_lane': True}))
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _quit():
+        try:
+            server.should_exit = True
+        except Exception:
+            pass
+        # best effort
+        try:
+            import os
+            os._exit(0)
+        except Exception:
+            pass
+
+    # auto-tuck on standby (tray/browser/native)
+    if tray:
+        async def _on_state(ev):
+            payload = ev.get('payload') or {}
+            if payload.get('to') == 'IDLE' and payload.get('reason') == 'standby':
+                _hide()
+        try:
+            runtime.bus.subscribe('state_changed', _on_state)
+        except Exception:
+            pass
+
+    if tray:
+        try:
+            from ui.tray import TrayController
+            tc = TrayController(
+                on_toggle_hud=_toggle_hud,
+                on_toggle_privacy=_toggle_privacy,
+                on_toggle_focus=_toggle_focus,
+                on_toggle_voiceprint=_toggle_voiceprint,
+                on_reload_protocols=_reload_protocols,
+                on_quit=_quit,
+            )
+            tc.start()
+        except Exception as e:
+            logging.getLogger(__name__).warning('Tray start failed: %s', e)
+
     if open_browser:
         webbrowser.open(url)
         print(f'ULTRON HUD running at {url}')
@@ -199,7 +357,7 @@ def run_hud_mode(open_browser: bool = False) -> int:
     # Try native pywebview window, fallback to browser
     try:
         import webview
-        webview.create_window('ULTRON', url, width=1320, height=860, frameless=True, easy_drag=True, background_color='#0A0A0D')
+        window['obj'] = webview.create_window('ULTRON', url, width=1320, height=860, frameless=True, easy_drag=True, background_color='#0A0A0D')
         webview.start()
         return 0
     except Exception as e:
@@ -280,6 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--text', action='store_true', help='Run in terminal text mode')
     p.add_argument('--voice', action='store_true', help='Run voice mode (wake word + PTT + VAD + TTS)')
     p.add_argument('--browser', action='store_true', help='Run HUD in browser mode')
+    p.add_argument('--tray', action='store_true', help='Enable system tray controls (optional; requires pystray+Pillow)')
     p.add_argument('--enroll-voice', action='store_true', help='Enroll local voiceprint (records 4 phrases)')
     return p
 
@@ -294,9 +453,9 @@ def main() -> int:
     if args.voice:
         return asyncio.run(run_voice_mode())
     if args.browser:
-        return run_hud_mode(open_browser=True)
+        return run_hud_mode(open_browser=True, tray=args.tray)
     # Default: HUD mode (native window with browser fallback)
-    return run_hud_mode(open_browser=False)
+    return run_hud_mode(open_browser=False, tray=args.tray)
 
 
 if __name__ == '__main__':

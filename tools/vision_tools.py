@@ -53,7 +53,9 @@ def take_screenshot(path: str = 'data/last_screenshot.jpg', max_width: int = 128
     return {'ok': True, 'path': str(out), 'width': img.width, 'height': img.height, 'window': info}
 
 
-def see_screen(prompt: str = 'Describe what is on screen and any important details.', settings: Settings | None = None) -> dict[str, Any]:
+def see_screen(prompt: str = 'Describe what is on screen and any important details.', settings: Settings | None = None, privacy=None) -> dict[str, Any]:
+    if privacy is not None and getattr(privacy, 'is_private', None) and privacy.is_private():
+        return {'ok': False, 'blocked_by_privacy': True, 'description': 'Screen capture blocked: Privacy Mode is ON.'}
     shot = take_screenshot()
     result: dict[str, Any] = {'screenshot': shot, 'description': None}
     if not shot.get('ok'):
@@ -88,6 +90,10 @@ def see_screen(prompt: str = 'Describe what is on screen and any important detai
         return result
 
 
-def register_vision_tools(registry: ToolRegistry, settings: Settings) -> None:
-    registry.register(Tool(name='take_screenshot', description='Take a screenshot of the active monitor and save it.', parameters={'type':'object','properties':{'path':{'type':'string','default':'data/last_screenshot.jpg'},'max_width':{'type':'integer','default':1280}},'additionalProperties':False}, handler=take_screenshot, tier=1))
-    registry.register(Tool(name='see_screen', description='Take a screenshot and ask the vision model to describe what is on screen.', parameters={'type':'object','properties':{'prompt':{'type':'string','default':'Describe what is on screen and any important details.'}},'additionalProperties':False}, handler=lambda prompt='Describe what is on screen and any important details.': see_screen(prompt, settings), tier=1))
+def register_vision_tools(registry: ToolRegistry, settings: Settings, privacy=None) -> None:
+    def _take_screenshot(path: str = 'data/last_screenshot.jpg', max_width: int = 1280) -> dict[str, Any]:
+        if privacy is not None and getattr(privacy, 'is_private', None) and privacy.is_private():
+            return {'ok': False, 'blocked_by_privacy': True, 'error': 'Screenshot blocked: Privacy Mode is ON.'}
+        return take_screenshot(path=path, max_width=max_width)
+    registry.register(Tool(name='take_screenshot', description='Take a screenshot of the active monitor and save it.', parameters={'type':'object','properties':{'path':{'type':'string','default':'data/last_screenshot.jpg'},'max_width':{'type':'integer','default':1280}},'additionalProperties':False}, handler=_take_screenshot, tier=1))
+    registry.register(Tool(name='see_screen', description='Take a screenshot and ask the vision model to describe what is on screen.', parameters={'type':'object','properties':{'prompt':{'type':'string','default':'Describe what is on screen and any important details.'}},'additionalProperties':False}, handler=lambda prompt='Describe what is on screen and any important details.': see_screen(prompt, settings, privacy=privacy), tier=1))

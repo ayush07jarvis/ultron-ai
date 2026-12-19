@@ -32,6 +32,8 @@ class VoiceLoop:
         self._pending_confirm = None
         if self.safety and self.bus:
             self.bus.subscribe('confirmation_request', self._on_confirmation_request)
+        if self.bus:
+            self.bus.subscribe('catch_up_digest', self._on_catch_up_digest)
         self.tts = TTSEngine(
             voice=settings.voice_name,
             voice_volume=settings.voice_volume,
@@ -41,6 +43,7 @@ class VoiceLoop:
         self.listener = SpeechListener(stt_model=settings.stt_model, mic_device=settings.mic_device)
         self.wake = WakeWordDetector(wake_word=settings.wake_word, enabled=settings.wake_word_enabled)
         self.ducker = AudioDucker(duck_volume=settings.duck_volume)
+        self.briefing = getattr(agent, 'briefing', None)
         try:
             self.voiceprint = VoiceprintEngine(
                 mode=getattr(settings, 'voiceprint_mode', 'auto'),
@@ -75,6 +78,22 @@ class VoiceLoop:
                 return VoiceprintResult(matched=True, score=0.0, enrolled=False, mode='off', reason='verify_error')
             from voice.voiceprint import VoiceprintResult
             return VoiceprintResult(matched=False, score=0.0, enrolled=getattr(self.voiceprint, 'enrolled', False), mode=mode, reason='verify_error')
+
+    async def _on_catch_up_digest(self, event):
+        payload = event.get('payload') or {}
+        text = payload.get('summary') or payload.get('text') or ''
+        if not text:
+            return
+        try:
+            # brief chime + concise digest
+            try:
+                self.tts.play_sfx('confirm')
+            except Exception:
+                pass
+            await self.bus.publish('assistant_text', {'text': text, 'fast_lane': True, 'digest': True})
+            await self._speak_with_barge_in(text)
+        except Exception as e:
+            logger.warning('Catch-up digest speak failed: %s', e)
 
     async def _on_confirmation_request(self, event):
         req = event.get('payload') or {}
@@ -298,6 +317,28 @@ class VoiceLoop:
                             self.ducker.duck()
                             self.tts.play_sfx('awaken')
                             self._active_until = time.time() + self.settings.listen_window_seconds
+                            # First-wake daily briefing (once per day)
+                            if not cmd:
+                                try:
+                                    briefing = getattr(self.agent, 'briefing', None) or self.briefing
+                                    fs = getattr(self.agent, 'focus_shield', None)
+                                    if briefing:
+                                        if fs and fs.is_active():
+                                            # Hold proactive briefing while focus shield active
+                                            b = briefing.build_briefing()
+                                            if not briefing._get_last_date() == briefing._today():
+                                                briefing._set_last_date(briefing._today())
+                                                fs.hold_alert('daily_briefing', {'text': b.get('text','Daily briefing ready.'), 'data': b, 'proactive': True})
+                                                await self.bus.publish('proactive_held', {'kind': 'daily_briefing', 'payload': {'text': b.get('text','')}})
+                                        else:
+                                            b = await briefing.maybe_deliver_first_wake()
+                                            if b and b.get('text'):
+                                                await self._set_state(AssistantState.SPEAKING, 'daily_briefing')
+                                                await self._speak_with_barge_in(b['text'])
+                                                await self._set_state(AssistantState.LISTENING, 'active_window')
+                                                continue
+                                except Exception as e:
+                                    logger.warning('Daily briefing failed (isolated): %s', e)
                             if cmd:
                                 await self.handle_command_text(cmd, audio=getattr(result, 'audio', None))
                             else:

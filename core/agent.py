@@ -89,12 +89,24 @@ class Agent:
         tool = self.registry.get(name)
         if not tool:
             return {'error': f'Unknown tool: {name}'}
+        # Pre-validate protocol forge steps before confirmation so bad protocols don't get approved/saved.
+        if name in {'create_protocol', 'update_protocol'} and isinstance(args, dict):
+            steps = args.get('steps')
+            if steps is not None:
+                pm = getattr(self, 'protocol_manager', None)
+                if pm and hasattr(pm, 'validate_steps'):
+                    v = pm.validate_steps(steps)
+                    if not v.get('ok'):
+                        return {'ok': False, 'error': v.get('error', 'Invalid protocol steps'), 'unknown_tools': v.get('unknown_tools', [])}
         tier = self.safety.classify(name, tool.tier) if self.safety else RiskTier(tool.tier)
         if self.safety and self.safety.requires_confirmation(tier):
+            preview = {'tool': name, 'args': args, 'tier': int(tier)}
+            if name in {'create_protocol', 'update_protocol', 'delete_protocol'}:
+                preview['protocol_json'] = args
             approved = await self.safety.request_confirmation(
                 action=name,
                 tier=tier,
-                preview={'tool': name, 'args': args, 'tier': int(tier)},
+                preview=preview,
                 reason=f'Tool {name} requires Tier {int(tier)} confirmation.',
             )
             if not approved:
@@ -106,14 +118,100 @@ class Agent:
 
     # ---------------- fast lane ----------------
     def fast_lane(self, text: str) -> AgentResponse | None:
-        t = text.strip().lower()
+        import re as _re
+        raw = (text or '').strip().lower()
+        t = _re.sub(r'[^a-z0-9\s]', ' ', raw).strip()
+        t = _re.sub(r'\s+', ' ', t)
         if not t:
             return None
 
-        if t in {'standby', 'go to standby', 'sleep', 'stop listening'}:
+        if t in {'standby', 'go to standby', 'go stand by', 'sleep', 'stop listening', 'go to sleep'}:
             return AgentResponse(text='Standing by.', tool_calls=[], fast_lane=True, route='fast_local')
 
-        if t in {'time', 'what time is it', "what's the time", 'current time', 'date', "what's the date", 'what day is it'}:
+        if t in {'do not disturb', 'dnd on', 'enable do not disturb', 'focus shield on', 'enable focus shield'}:
+            fs = getattr(self, 'focus_shield', None)
+            if fs:
+                st = fs.set_manual_dnd(True)
+                return AgentResponse(text='Focus shield enabled. Non-urgent alerts will be held.', tool_calls=[], fast_lane=True, route='fast_local')
+            return AgentResponse(text='Focus shield is not available.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        if t in {'dnd off', 'disable do not disturb', 'focus shield off', 'disable focus shield', 'turn off do not disturb'}:
+            fs = getattr(self, 'focus_shield', None)
+            if fs:
+                st = fs.set_manual_dnd(False)
+                return AgentResponse(text='Focus shield disabled. Held alerts will be delivered.', tool_calls=[], fast_lane=True, route='fast_local')
+            return AgentResponse(text='Focus shield is not available.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        if t in {'daily briefing', 'give me my daily briefing', 'morning briefing', 'briefing'}:
+            briefing = getattr(self, 'briefing', None)
+            if briefing:
+                try:
+                    import asyncio as _a
+                    # schedule delivery; return immediate placeholder (actual text spoken via event/tool in UI/voice)
+                    # but fast lane expects sync return; we'll build synchronously
+                    b = briefing.build_briefing()
+                    try:
+                        # mark delivered and publish
+                        briefing._set_last_date(briefing._today())
+                        if self.bus:
+                            _a.create_task(self.bus.publish('daily_briefing', {**b, 'reason':'manual'}))
+                    except Exception:
+                        pass
+                    return AgentResponse(text=b.get('text','Briefing unavailable.'), tool_calls=[{'name':'daily_briefing','args':{},'result':b}], fast_lane=True, route='fast_local')
+                except Exception:
+                    pass
+            return AgentResponse(text='Daily briefing is not available.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        import re as _re
+        if t in {'privacy mode', 'enable privacy mode', 'privacy on'} or ('privacy mode' in t and any(w in t for w in ['on','enable','use','start','turn'])):
+            pc = getattr(self, 'privacy_controller', None)
+            if pc:
+                try:
+                    import asyncio as _a
+                    try:
+                        _a.get_running_loop()
+                        _a.create_task(pc.set_privacy_mode(True, reason='voice_command'))
+                    except RuntimeError:
+                        _a.run(pc.set_privacy_mode(True, reason='voice_command'))
+                except Exception:
+                    pass
+            return AgentResponse(text='Privacy mode enabled. Timeline and screen capture are paused.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        if t in {'resume tracking', 'disable privacy mode', 'privacy off'} or ('privacy mode' in t and any(w in t for w in ['off','disable','stop'])) or t.startswith('resume tracking'):
+            pc = getattr(self, 'privacy_controller', None)
+            if pc:
+                try:
+                    import asyncio as _a
+                    try:
+                        _a.get_running_loop()
+                        _a.create_task(pc.set_privacy_mode(False, reason='voice_command'))
+                    except RuntimeError:
+                        _a.run(pc.set_privacy_mode(False, reason='voice_command'))
+                except Exception:
+                    pass
+            return AgentResponse(text='Privacy mode disabled. Tracking resumed.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        t_clean = _re.sub(r'[^a-z0-9\s]', ' ', t).strip()
+        t_clean = _re.sub(r'\s+', ' ', t_clean)
+        m = _re.match(r'^(?:show\s+)?focus report(?:\s+for\s+(\d+)\s*(?:hours|hour|hrs|h))?$', t_clean)
+        if m:
+            hours = int(m.group(1) or 8)
+            try:
+                ts = getattr(self, 'timeline_store', None)
+                if ts:
+                    report = ts.focus_report(hours=hours)
+                    top = report.get('top_apps', [])[:3]
+                    if top:
+                        parts = ', '.join([f"{x['name']} {x['human']}" for x in top])
+                        msg = f"Focus report for last {hours} hours. Total {report.get('total_human','0m')}. Top apps: {parts}."
+                    else:
+                        msg = f"No activity recorded in the last {hours} hours."
+                    return AgentResponse(text=msg, tool_calls=[{'name':'focus_report','args':{'hours':hours},'result':{'report':report}}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+            return AgentResponse(text='Focus report is not available right now.', tool_calls=[], fast_lane=True, route='fast_local')
+
+        if t in {'time', 'what time is it', 'what s the time', 'whats the time', 'what is the time', 'current time', 'time now', 'what time is it now', 'tell me the time', 'date', 'what s the date', 'whats the date', 'what is the date', 'what day is it', 'what day is today', "today's date", 'todays date'}:
             res = self.registry.execute('get_current_time')
             if 'time' in t and 'date' not in t:
                 msg = f"It is {res['time']} on {res['day']}, {res['date']}."

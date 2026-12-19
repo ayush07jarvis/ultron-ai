@@ -97,7 +97,10 @@
         </div>
         <div class="sub" id="clock"></div>
         <div class="voicepill" id="connPill" title="Connectivity mode">ONLINE</div>
+        <div class="voicepill" id="mcpPill" title="MCP server health">MCP: --</div>
         <div class="voicepill" id="voicePill" title="Voiceprint lock status">VOICE LOCK: OFF</div>
+        <button class="btn" id="privacyBtn" title="Toggle privacy mode">PRIVACY: OFF</button>
+        <button class="btn" id="dndBtn" title="Toggle Focus Shield / Do Not Disturb">DND: OFF</button>
         <button class="btn" id="telemetryBtn" title="Toggle telemetry drawer">[T] TELEMETRY</button>
         <div class="statepill" id="statePill">IDLE</div>
       </div>
@@ -182,9 +185,15 @@
   const statePill = document.getElementById('statePill');
   const voicePill = document.getElementById('voicePill');
   const connPill = document.getElementById('connPill');
+  const mcpPill = document.getElementById('mcpPill');
   const telemetryDrawer = document.getElementById('telemetryDrawer');
   const telemetryList = document.getElementById('telemetryList');
   const telemetrySummary = document.getElementById('telemetrySummary');
+  const privacyBtn = document.getElementById('privacyBtn');
+  const dndBtn = document.getElementById('dndBtn');
+  let privacyMode = false;
+  let focusShield = {active:false, manual_dnd:false};
+  const mcpStatus = {};
   const caption = document.getElementById('caption');
   const logEl = document.getElementById('log');
   const artifacts = document.getElementById('artifacts');
@@ -222,7 +231,7 @@
     voicePill.classList.toggle('on', st === 'ENROLLED');
     voicePill.classList.toggle('ok', st === 'MATCHED');
     voicePill.classList.toggle('bad', st === 'REJECTED');
-    const detail = mode= enrolled= score= reason=;
+    const detail = `mode=${p.mode || 'off'} enrolled=${!!p.enrolled} score=${p.score ?? '-'} reason=${p.reason || ''}`;
     voicePill.title = detail;
   }
 
@@ -233,17 +242,56 @@
     connPill.title = m === 'OFFLINE CORE' ? 'Cloud unavailable; local failover active' : 'Cloud connectivity normal';
   }
 
+  function renderMcpStatus(){
+    const names = Object.keys(mcpStatus);
+    if(!names.length){ mcpPill.textContent = 'MCP: --'; mcpPill.title='No MCP servers'; mcpPill.classList.remove('offline'); return; }
+    const vals = names.map(n=>mcpStatus[n]);
+    const down = vals.filter(v=>v==='down' || v==='degraded').length;
+    const ok = vals.filter(v=>v==='healthy').length;
+    mcpPill.textContent = down ? MCP: / : MCP: /;
+    mcpPill.classList.toggle('offline', down>0);
+    mcpPill.title = names.map(n=>${n}: ).join('
+');
+  }
+  function updateMcpStatus(payload){
+    if(!payload) return;
+    if(Array.isArray(payload.servers)){
+      payload.servers.forEach(s=>{ if(s && s.name) mcpStatus[s.name]=s.status; });
+    } else if(payload.name){
+      mcpStatus[payload.name] = payload.status || 'unknown';
+    }
+    renderMcpStatus();
+  }
+
+  function setPrivacyMode(enabled){
+    privacyMode = !!enabled;
+    privacyBtn.textContent = privacyMode ? 'PRIVACY: ON' : 'PRIVACY: OFF';
+    privacyBtn.classList.toggle('active', privacyMode);
+    privacyBtn.title = privacyMode ? 'Privacy mode ON: timeline paused, screen capture blocked' : 'Privacy mode OFF';
+  }
+
+  function setFocusShield(st){
+    focusShield = st || {active:false, manual_dnd:false};
+    const active = !!focusShield.active;
+    const label = focusShield.manual_dnd ? 'DND: ON' : (active ? 'DND: AUTO' : 'DND: OFF');
+    dndBtn.textContent = label;
+    dndBtn.classList.toggle('active', active);
+    const reason = focusShield.reason ?  () : '';
+    const q = focusShield.queued ?  | queued:  : '';
+    dndBtn.title = active ? Focus Shield active. Non-urgent alerts held. : 'Focus Shield off';
+  }
+
   function renderTelemetry(data){
     const turns = (data && data.turns) || [];
     const summary = (data && data.summary) || {};
-    telemetrySummary.textContent = Last  turns | avg total  ms | avg TTFT  ms | avg tool  ms;
+    telemetrySummary.textContent = `Last ${turns.length} turns | avg total ${summary.avg_total_ms || 0} ms | avg TTFT ${summary.avg_llm_ttft_ms || 0} ms | avg tool ${summary.avg_tool_exec_ms || 0} ms`;
     telemetryList.innerHTML = '';
     turns.forEach(t => {
       const row = document.createElement('div'); row.className = 'telemetry-row';
       const top = document.createElement('div'); top.className='meta';
       const ok = t.tool_ok ? 'ok' : 'err';
       const when = t.ts ? new Date(t.ts*1000).toLocaleTimeString() : '';
-      top.textContent = #  | route= | tools= () | total=ms;
+      top.textContent = `#${t.id} ${when} | route=${t.route || '-'} | tools=${ok} (${t.tool_errors||0}) | total=${Math.round(t.total_ms||0)}ms`;
       row.appendChild(top);
       const metrics = [
         ['STT', t.stt_ms||0],
@@ -283,13 +331,13 @@
       card.style.padding = '8px 0';
       const head = document.createElement('div');
       head.className = 'meta';
-      head.textContent = ${m.id} |  | .slice(0,120);
+      head.textContent = `${m.id} | ${m.status} | ${(m.goal || '')}`.slice(0,120);
       card.appendChild(head);
       (m.steps || []).forEach(step => {
         const row = document.createElement('div');
         row.className = 'small';
         const mark = step.status === 'completed' ? '[x]' : step.status === 'running' ? '[~]' : step.status === 'awaiting_approval' ? '[!]' : step.status === 'failed' ? '[X]' : '[ ]';
-        row.textContent = ${mark}  ();
+        row.textContent = `${mark} ${step.title} (${step.status})`;
         card.appendChild(row);
       });
       if(m.status === 'completed'){
@@ -464,8 +512,14 @@
     else if(type === 'settings_changed'){ syncSettings(p); }
     else if(type === 'mic_level'){ micLevel = Math.max(0, Math.min(1, Number(p.level || 0))); }
     else if(type === 'voiceprint_status'){ setVoiceprintStatus(p); }
-    else if(type === 'connectivity_changed'){ setConnectivity(p.mode || 'ONLINE'); log(connectivity: ); }
-    else if(type === 'mission_updated'){ loadMissions(); log(mission:  -> ); }
+    else if(type === 'connectivity_changed'){ setConnectivity(p.mode || 'ONLINE'); log(`connectivity: ${p.mode}`); }
+    else if(type === 'mission_updated'){ loadMissions(); log(`mission: ${(p.goal||'').slice(0,40)} -> ${p.status}`); }
+    else if(type === 'mcp_health_changed'){ updateMcpStatus(p); log(mcp:  ); }
+    else if(type === 'daily_briefing'){ addArtifact({kind:'daily_briefing', text:p.text || '', data:p}); log('daily briefing ready'); }
+    else if(type === 'focus_shield_changed'){ setFocusShield(p); log(ocus shield: ); }
+    else if(type === 'catch_up_digest'){ addArtifact({kind:'catch_up_digest', text:p.text || p.summary || '', data:p}); log('catch-up digest'); }
+    else if(type === 'proactive_held'){ log(held ()); }
+    else if(type === 'privacy_mode_changed'){ setPrivacyMode(!!p.enabled); log(`privacy mode: ${p.enabled ? 'ON' : 'OFF'}`); }
     else if(type === 'assistant_text' || type === 'tool_finished' || type === 'error'){ loadTelemetry(); }
   }
 
@@ -490,7 +544,28 @@
         const s = document.createElement('div'); s.className='small'; s.textContent = (r.body || r.snippet || r.description || '').slice(0,140);
         d.appendChild(s); card.appendChild(d);
       });
-    } else if (name === 'write_note' || name === 'read_file' || name === 'search_files' || name === 'query_workspace') {
+    } else if (kind === 'daily_briefing' || name === 'daily_briefing') {
+      const data = result || p.data || {};
+      const pre = document.createElement('pre');
+      pre.textContent = data.text || (typeof result === 'string' ? result : JSON.stringify(data, null, 2));
+      card.appendChild(pre);
+    } else if (kind === 'catch_up_digest') {
+      const data = result || p.data || {};
+      const pre = document.createElement('pre');
+      pre.textContent = data.text || data.summary || JSON.stringify(data, null, 2);
+      card.appendChild(pre);
+    } else if (name === 'focus_report' && result && result.report) {
+      const rep = result.report;
+      const sum = document.createElement('div'); sum.className='small';
+      sum.textContent = `Last ${rep.hours}h | Total focused: ${rep.total_human || (rep.total_seconds + 's')}`;
+      card.appendChild(sum);
+      (rep.top_apps || []).slice(0,8).forEach(a => {
+        const row = document.createElement('div'); row.className='meta';
+        row.textContent = `${a.name}: ${a.human}`;
+        card.appendChild(row);
+      });
+      const btn = document.createElement('button'); btn.className='btn ghost'; btn.textContent='Copy'; btn.onclick=()=>navigator.clipboard.writeText(JSON.stringify(rep, null, 2)); card.appendChild(btn);
+    } else if (name === 'write_note' || name === 'read_file' || name === 'search_files' || name === 'query_workspace' || name === 'recall_past_sessions' || name === 'query_recent_activity') {
       const pre = document.createElement('pre'); pre.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2); card.appendChild(pre);
       const btn = document.createElement('button'); btn.className='btn ghost'; btn.textContent='Copy'; btn.onclick=()=>navigator.clipboard.writeText(pre.textContent); card.appendChild(btn);
     } else {
@@ -545,6 +620,20 @@
   document.getElementById('hideInputBtn').onclick = ()=>{ document.querySelector('.bottom').classList.toggle('hidden'); };
   document.getElementById('telemetryBtn').onclick = async ()=>{ telemetryDrawer.classList.toggle('show'); if(telemetryDrawer.classList.contains('show')) await loadTelemetry(); };
   document.getElementById('telemetryCloseBtn').onclick = ()=>{ telemetryDrawer.classList.remove('show'); };
+  privacyBtn.onclick = async ()=>{
+    try{
+      const r = await fetch('/api/privacy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({enabled: !privacyMode})});
+      const data = await r.json();
+      setPrivacyMode(!!data.enabled);
+    }catch(e){ log('privacy toggle failed'); }
+  };
+  dndBtn.onclick = async ()=>{
+    try{
+      const r = await fetch('/api/focus_shield', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({toggle: true})});
+      const data = await r.json();
+      setFocusShield(data);
+    }catch(e){ log('focus shield toggle failed'); }
+  };
 
   window.addEventListener('keydown', (e)=>{
     if(e.key === '/' && document.activeElement !== input){ e.preventDefault(); document.querySelector('.bottom').classList.remove('hidden'); input.focus(); }
@@ -583,6 +672,9 @@
       document.getElementById('fxVal').textContent = s.fx_enabled ? 'ON':'OFF';
       if(s.voiceprint) setVoiceprintStatus(s.voiceprint);
       if(s.connectivity) setConnectivity(s.connectivity);
+      if(typeof s.privacy_mode === 'boolean') setPrivacyMode(s.privacy_mode);
+      if(s.mcp_status) updateMcpStatus(s.mcp_status);
+      if(s.focus_shield) setFocusShield(s.focus_shield);
     }catch(e){ log('status load failed'); }
   }
 

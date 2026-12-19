@@ -59,6 +59,18 @@ class Settings(BaseSettings):
     offline_check_url: str = Field(default='https://www.gstatic.com/generate_204')
     offline_check_timeout_seconds: float = Field(default=2.0)
 
+    # Timeline / privacy (Milestone 11)
+    timeline_enabled: bool = Field(default=True)
+    timeline_interval_seconds: int = Field(default=7)
+    timeline_retention_hours: int = Field(default=24)
+
+    # Daily briefing (Milestone 12)
+    daily_briefing_enabled: bool = Field(default=True)
+
+    # Focus shield (Milestone 13)
+    focus_shield_enabled: bool = Field(default=True)
+    focus_shield_processes: str = Field(default='zoom.exe,ms-teams.exe,teams.exe,discord.exe,slack.exe,obs64.exe,obs32.exe,webex.exe')
+
     # Optional integrations
     tavily_api_key: str = Field(default='')
     brave_api_key: str = Field(default='')

@@ -27,6 +27,9 @@ class SpeechListener:
         self.mic_device = mic_device
         self._vad = None
         self._whisper = None
+        # Energy-VAD tuning (fallback when webrtcvad unavailable). Lower = more sensitive.
+        self.energy_threshold = 0.006
+        self._noise_floor = 0.003
 
     def _ensure_vad(self):
         if self._vad is None:
@@ -69,9 +72,12 @@ class SpeechListener:
 
         q: queue.Queue[np.ndarray] = queue.Queue()
         voiced: list[bytes] = []
+        pre_roll: list[bytes] = []
         started = False
         last_voice = time.time()
         start = time.time()
+        noise_samples: list[float] = []
+        dynamic_threshold = float(self.energy_threshold)
 
         def callback(indata, frames, time_info, status):
             if status:
@@ -89,16 +95,27 @@ class SpeechListener:
                     except queue.Empty:
                         continue
                     is_speech = False
+                    frame_energy = None
                     try:
                         if vad == 'energy':
                             samples = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
-                            energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
-                            is_speech = energy > 0.012
+                            frame_energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
+                            if not started:
+                                noise_samples.append(frame_energy)
+                                if len(noise_samples) >= 10:
+                                    noise_floor = float(np.median(noise_samples[-30:]))
+                                    self._noise_floor = max(0.0015, noise_floor)
+                                    dynamic_threshold = min(0.02, max(self.energy_threshold, self._noise_floor * 2.2))
+                            is_speech = frame_energy > dynamic_threshold
                         else:
                             is_speech = vad.is_speech(frame, self.sample_rate)
                     except Exception:
                         is_speech = False
                     if is_speech:
+                        if not started:
+                            # include a little pre-roll for softer starts
+                            voiced.extend(pre_roll[-6:])
+                            pre_roll.clear()
                         voiced.append(frame)
                         started = True
                         last_voice = now
@@ -106,6 +123,10 @@ class SpeechListener:
                         voiced.append(frame)
                         if now - last_voice >= silence_seconds:
                             break
+                    else:
+                        pre_roll.append(frame)
+                        if len(pre_roll) > 10:
+                            pre_roll.pop(0)
                 if not started:
                     return TranscriptResult('', timed_out=True)
                 audio_bytes = b''.join(voiced)
@@ -148,7 +169,8 @@ class SpeechListener:
                         if vad == 'energy':
                             samples = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
                             energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
-                            is_speech = energy > 0.012
+                            threshold = min(0.02, max(self.energy_threshold, getattr(self, '_noise_floor', 0.003) * 2.0))
+                            is_speech = energy > threshold
                         else:
                             is_speech = vad.is_speech(frame, self.sample_rate)
                     except Exception:
@@ -169,7 +191,8 @@ class SpeechListener:
                                 if vad == 'energy':
                                     s2 = np.frombuffer(f2, dtype=np.int16).astype(np.float32) / 32768.0
                                     e2 = float(np.sqrt(np.mean(s2*s2) + 1e-9))
-                                    if e2 > 0.012:
+                                    threshold = min(0.02, max(self.energy_threshold, getattr(self, '_noise_floor', 0.003) * 2.0))
+                                    if e2 > threshold:
                                         last_voice = time.time()
                                 elif vad.is_speech(f2, self.sample_rate):
                                     last_voice = time.time()
@@ -186,8 +209,29 @@ class SpeechListener:
     def _transcribe(self, audio: np.ndarray) -> str:
         try:
             model = self._ensure_whisper()
-            segments, _ = model.transcribe(audio, beam_size=1, language='en', vad_filter=True)
+            # We already perform VAD/segmentation; whisper's vad_filter can drop quiet speech.
+            prompt = (
+                "Ultron assistant. Hey Ultron. Open notepad. Open calculator. What is the time. "
+                "What is today's date. Focus report. Privacy mode. Resume tracking. Standby. "
+                "Open browser. Search for. Play music. System stats. Screenshot. Battery status."
+            )
+            segments, _ = model.transcribe(
+                audio,
+                beam_size=3,
+                best_of=1,
+                language='en',
+                vad_filter=False,
+                condition_on_previous_text=False,
+                initial_prompt=prompt,
+                temperature=0.0,
+            )
             text = ' '.join(seg.text.strip() for seg in segments).strip()
+            # light cleanup for common hallucinations/noise
+            cleaned = text.strip(' .,!?:;-"\'')
+            if cleaned.lower() in {'you', 'thank you', 'thanks', 'uh', 'um', 'hmm', 'mm', 'ah', 'ahh'}:
+                # keep very short noise-like outputs from becoming commands, but don't hide real "you"? rare
+                if len(cleaned.split()) <= 2:
+                    return ''
             return text
         except Exception as e:
             logger.warning('STT failed: %s', e)
