@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -43,6 +43,21 @@ class Settings(BaseSettings):
     mic_device: str = Field(default='')
     stt_model: str = Field(default='small.en')
     duck_volume: float = Field(default=0.15)
+
+    # Voiceprint lock (Milestone 7)
+    voiceprint_mode: str = Field(default='auto')  # auto|off|confirm_only|strict
+    voiceprint_threshold: float = Field(default=0.78)
+    voiceprint_path: Path = Field(default=Path('./data/voiceprint.npy'))
+
+    # Telegram bridge (Milestone 8)
+    ultron_telegram_token: str = Field(default='')
+    ultron_allowed_telegram_ids: str = Field(default='')  # comma-separated Telegram user IDs
+
+    # Offline failover / local LLM (Milestone 9)
+    ollama_base_url: str = Field(default='http://127.0.0.1:11434')
+    ollama_model: str = Field(default='llama3.2')
+    offline_check_url: str = Field(default='https://www.gstatic.com/generate_204')
+    offline_check_timeout_seconds: float = Field(default=2.0)
 
     # Optional integrations
     tavily_api_key: str = Field(default='')

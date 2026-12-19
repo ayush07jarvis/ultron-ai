@@ -1,7 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,8 @@ from core.state import AssistantState, StateMachine
 from memory.store import MemoryStore
 from tools.registry import ToolRegistry
 from core.safety import SafetyGate, RiskTier
+from core.offline import ConnectivityMonitor
+from memory.telemetry import TelemetryStore
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +23,7 @@ class AgentResponse:
     text: str
     tool_calls: list[dict[str, Any]]
     fast_lane: bool = False
+    route: str = 'cloud'
 
 
 class Agent:
@@ -31,6 +35,16 @@ class Agent:
         self.memory = memory
         self.safety = safety
         self._client = None
+        self._ollama_client = None
+        self.telemetry = TelemetryStore(getattr(settings, 'memory_db_path', 'data/ultron.db'))
+        self.connectivity = ConnectivityMonitor(
+            bus=bus,
+            check_url=getattr(settings, 'offline_check_url', 'https://www.gstatic.com/generate_204'),
+            timeout_seconds=float(getattr(settings, 'offline_check_timeout_seconds', 2.0)),
+        )
+        self._last_recovery_check = 0.0
+        self.last_telemetry_id: int | None = None
+        self.last_stt_ms: float = 0.0
 
     def _ensure_client(self):
         if self._client is not None:
@@ -47,6 +61,29 @@ class Agent:
         except Exception as e:
             logger.warning('LLM client unavailable: %s', e)
             return None
+
+    def _ensure_ollama_client(self):
+        if self._ollama_client is not None:
+            return self._ollama_client
+        try:
+            from openai import OpenAI
+            base = (getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').rstrip('/')
+            # Ollama OpenAI-compatible endpoint
+            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1'}
+            self._ollama_client = OpenAI(**kwargs)
+            return self._ollama_client
+        except Exception as e:
+            logger.warning('Ollama client unavailable: %s', e)
+            return None
+
+    async def _maybe_recover_connectivity(self) -> None:
+        if not self.connectivity.is_offline():
+            return
+        now = time.time()
+        if now - self._last_recovery_check < 20:
+            return
+        self._last_recovery_check = now
+        await self.connectivity.check()
 
     async def _execute_tool(self, name: str, args: dict[str, Any]) -> Any:
         tool = self.registry.get(name)
@@ -74,7 +111,7 @@ class Agent:
             return None
 
         if t in {'standby', 'go to standby', 'sleep', 'stop listening'}:
-            return AgentResponse(text='Standing by.', tool_calls=[], fast_lane=True)
+            return AgentResponse(text='Standing by.', tool_calls=[], fast_lane=True, route='fast_local')
 
         if t in {'time', 'what time is it', "what's the time", 'current time', 'date', "what's the date", 'what day is it'}:
             res = self.registry.execute('get_current_time')
@@ -84,47 +121,47 @@ class Agent:
                 msg = f"Today is {res['day']}, {res['date']}."
             else:
                 msg = f"It is {res['time']} on {res['day']}, {res['date']}."
-            return AgentResponse(text=msg, tool_calls=[{'name':'get_current_time','args':{},'result':res}], fast_lane=True)
+            return AgentResponse(text=msg, tool_calls=[{'name':'get_current_time','args':{},'result':res}], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})%?$', t)
         if m:
             level = max(0, min(100, int(m.group(1))))
             try:
                 res = self.registry.execute('set_volume', {'level': level})
-                return AgentResponse(text=f'Volume set to {level} percent.', tool_calls=[{'name':'set_volume','args':{'level':level},'result':res}], fast_lane=True)
+                return AgentResponse(text=f'Volume set to {level} percent.', tool_calls=[{'name':'set_volume','args':{'level':level},'result':res}], fast_lane=True, route='fast_local')
             except Exception:
-                return AgentResponse(text=f'Volume set to {level}% (local control not available).', tool_calls=[], fast_lane=True)
+                return AgentResponse(text=f'Volume set to {level}% (local control not available).', tool_calls=[], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})%?$', t)
         if m:
             level = max(0, min(100, int(m.group(1))))
             try:
                 res = self.registry.execute('set_brightness', {'level': level})
-                return AgentResponse(text=f'Brightness set to {level} percent.', tool_calls=[{'name':'set_brightness','args':{'level':level},'result':res}], fast_lane=True)
+                return AgentResponse(text=f'Brightness set to {level} percent.', tool_calls=[{'name':'set_brightness','args':{'level':level},'result':res}], fast_lane=True, route='fast_local')
             except Exception:
-                return AgentResponse(text=f'Brightness set to {level}% (local control not available).', tool_calls=[], fast_lane=True)
+                return AgentResponse(text=f'Brightness set to {level}% (local control not available).', tool_calls=[], fast_lane=True, route='fast_local')
 
         if t in {'cancel timer', 'cancel timers', 'cancel all timers'}:
             try:
                 res = self.registry.execute('cancel_all_timers')
-                return AgentResponse(text='All timers cancelled.', tool_calls=[{'name':'cancel_all_timers','args':{},'result':res}], fast_lane=True)
+                return AgentResponse(text='All timers cancelled.', tool_calls=[{'name':'cancel_all_timers','args':{},'result':res}], fast_lane=True, route='fast_local')
             except Exception:
-                return AgentResponse(text='No timers to cancel.', tool_calls=[], fast_lane=True)
+                return AgentResponse(text='No timers to cancel.', tool_calls=[], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^(?:open|launch|start)\s+([a-z0-9 ._-]+)$', t)
         if m:
             app = m.group(1).strip()
             try:
                 res = self.registry.execute('open_application', {'name': app})
-                return AgentResponse(text=f"Opening {app}.", tool_calls=[{'name':'open_application','args':{'name':app},'result':res}], fast_lane=True)
+                return AgentResponse(text=f"Opening {app}.", tool_calls=[{'name':'open_application','args':{'name':app},'result':res}], fast_lane=True, route='fast_local')
             except Exception:
-                return AgentResponse(text=f'App launch for "{app}" is not available.', tool_calls=[], fast_lane=True)
+                return AgentResponse(text=f'App launch for "{app}" is not available.', tool_calls=[], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^remember\s+([a-z0-9_\- ]+)\s+is\s+(.+)$', t, __import__('re').IGNORECASE)
         if m:
             key, value = m.group(1).strip(), m.group(2).strip()
             res = self.registry.execute('remember_fact', {'key': key, 'value': value})
-            return AgentResponse(text=f"Remembered {res['key']}.", tool_calls=[{'name':'remember_fact','args':{'key':key,'value':value},'result':res}], fast_lane=True)
+            return AgentResponse(text=f"Remembered {res['key']}.", tool_calls=[{'name':'remember_fact','args':{'key':key,'value':value},'result':res}], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^(?:recall|what do you remember about)\s+(.+)$', t, __import__('re').IGNORECASE)
         if m:
@@ -135,19 +172,19 @@ class Agent:
             else:
                 parts = [f"{r['key']}: {r['value']}" for r in res[:5]]
                 msg = 'Here is what I remember: ' + '; '.join(parts)
-            return AgentResponse(text=msg, tool_calls=[{'name':'recall_facts','args':{'query':query,'limit':10},'result':res}], fast_lane=True)
+            return AgentResponse(text=msg, tool_calls=[{'name':'recall_facts','args':{'query':query,'limit':10},'result':res}], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^(?:forget|delete fact)\s+(.+)$', t, __import__('re').IGNORECASE)
         if m:
             key = m.group(1).strip()
             res = self.registry.execute('forget_fact', {'key': key})
             msg = f"Forgot {key}." if res.get('deleted') else f"I couldn't find a fact named '{key}'."
-            return AgentResponse(text=msg, tool_calls=[{'name':'forget_fact','args':{'key':key},'result':res}], fast_lane=True)
+            return AgentResponse(text=msg, tool_calls=[{'name':'forget_fact','args':{'key':key},'result':res}], fast_lane=True, route='fast_local')
 
         if t in {'system stats', 'stats', 'system status'}:
             res = self.registry.execute('get_system_stats')
             msg = f"CPU {res['cpu_percent']}%. RAM {res['ram_percent']}%. Disk {res['disk_percent']}%."
-            return AgentResponse(text=msg, tool_calls=[{'name':'get_system_stats','args':{},'result':res}], fast_lane=True)
+            return AgentResponse(text=msg, tool_calls=[{'name':'get_system_stats','args':{},'result':res}], fast_lane=True, route='fast_local')
 
         return None
 
@@ -162,10 +199,60 @@ class Agent:
             f"Known facts:\n{facts_text}"
         )
 
+    def _record_telemetry(self, **kwargs) -> None:
+        try:
+            # attach last STT measurement if present
+            if 'stt_ms' not in kwargs:
+                kwargs['stt_ms'] = float(getattr(self, 'last_stt_ms', 0.0) or 0.0)
+            self.last_telemetry_id = self.telemetry.record_turn(**kwargs)
+            self.last_stt_ms = 0.0
+        except Exception as e:
+            logger.warning('Telemetry record failed: %s', e)
+
+    async def _run_llm_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
+        tool_calls_made: list[dict[str, Any]] = []
+        tool_exec_ms = 0.0
+        llm_ttft_ms = 0.0
+        tool_errors = 0
+        for i in range(5):
+            t0 = time.perf_counter()
+            resp = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=self.registry.schemas(),
+                tool_choice='auto',
+                temperature=0.3,
+            )
+            if i == 0:
+                llm_ttft_ms = (time.perf_counter() - t0) * 1000
+            msg = resp.choices[0].message
+            if msg.tool_calls:
+                messages.append({'role': 'assistant', 'content': msg.content or '', 'tool_calls': [tc.model_dump() for tc in msg.tool_calls]})
+                for tc in msg.tool_calls:
+                    name = tc.function.name
+                    args = json.loads(tc.function.arguments or '{}')
+                    await self.bus.publish('tool_started', {'name': name, 'args': args})
+                    t_tool = time.perf_counter()
+                    try:
+                        result = await self._execute_tool(name, args)
+                    except Exception as e:
+                        result = {'error': str(e)}
+                    tool_exec_ms += (time.perf_counter() - t_tool) * 1000
+                    if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
+                        tool_errors += 1
+                    tool_calls_made.append({'name': name, 'args': args, 'result': result})
+                    await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
+                    messages.append({'role': 'tool', 'tool_call_id': tc.id, 'content': json.dumps(result, ensure_ascii=False)})
+                continue
+            final = (msg.content or '').strip() or 'Done.'
+            return final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
+        return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
+
     async def handle_text(self, text: str) -> AgentResponse:
+        started = time.perf_counter()
         text = (text or '').strip()
         if not text:
-            return AgentResponse(text='I did not catch that.', tool_calls=[])
+            return AgentResponse(text='I did not catch that.', tool_calls=[], route='fast_local')
         await self.bus.publish('partial_transcript', {'text': text, 'final': True})
         await self.state.set_state(AssistantState.THINKING, reason='user_input')
 
@@ -175,16 +262,10 @@ class Agent:
             self.memory.log_turn('assistant', fast.text, {'fast_lane': True})
             await self.bus.publish('assistant_text', {'text': fast.text, 'fast_lane': True})
             await self.state.set_state(AssistantState.IDLE, reason='fast_lane_done')
+            total_ms = (time.perf_counter() - started) * 1000
+            self._record_telemetry(user_text=text, route='fast_local', total_ms=total_ms, tool_ok=True, tool_errors=0,
+                                   meta={'fast_lane': True, 'tool_count': len(fast.tool_calls)})
             return fast
-
-        client = self._ensure_client()
-        if client is None:
-            msg = 'LLM is not configured. Set LLM_API_KEY in .env, or use fast commands like time, system stats, remember/recall/forget.'
-            self.memory.log_turn('user', text)
-            self.memory.log_turn('assistant', msg)
-            await self.bus.publish('assistant_text', {'text': msg, 'fast_lane': False})
-            await self.state.set_state(AssistantState.IDLE, reason='no_llm')
-            return AgentResponse(text=msg, tool_calls=[])
 
         messages: list[dict[str, Any]] = [
             {'role': 'system', 'content': self._system_prompt()},
@@ -194,42 +275,67 @@ class Agent:
         messages.append({'role': 'user', 'content': text})
 
         tool_calls_made: list[dict[str, Any]] = []
-        try:
-            for _ in range(5):
-                resp = client.chat.completions.create(
-                    model=self.settings.llm_model,
-                    messages=messages,
-                    tools=self.registry.schemas(),
-                    tool_choice='auto',
-                    temperature=0.3,
-                )
-                msg = resp.choices[0].message
-                if msg.tool_calls:
-                    messages.append({'role': 'assistant', 'content': msg.content or '', 'tool_calls': [tc.model_dump() for tc in msg.tool_calls]})
-                    for tc in msg.tool_calls:
-                        name = tc.function.name
-                        args = json.loads(tc.function.arguments or '{}')
-                        await self.bus.publish('tool_started', {'name': name, 'args': args})
-                        try:
-                            result = await self._execute_tool(name, args)
-                        except Exception as e:
-                            result = {'error': str(e)}
-                        tool_calls_made.append({'name': name, 'args': args, 'result': result})
-                        await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
-                        messages.append({'role': 'tool', 'tool_call_id': tc.id, 'content': json.dumps(result, ensure_ascii=False)})
-                    continue
-                final = (msg.content or '').strip() or 'Done.'
+        route = 'cloud'
+        llm_ttft_ms = 0.0
+        tool_exec_ms = 0.0
+        tool_errors = 0
+        cloud_err = None
+
+        await self._maybe_recover_connectivity()
+        client = None if self.connectivity.is_offline() else self._ensure_client()
+
+        if client is not None:
+            try:
+                final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await self._run_llm_loop(
+                    client=client, model=self.settings.llm_model, messages=list(messages), route='cloud')
+                route = 'cloud'
+                await self.connectivity.mark_online('cloud_ok')
                 self.memory.log_turn('user', text)
                 self.memory.log_turn('assistant', final)
-                await self.bus.publish('assistant_text', {'text': final, 'fast_lane': False})
+                await self.bus.publish('assistant_text', {'text': final, 'fast_lane': False, 'route': route})
                 await self.state.set_state(AssistantState.IDLE, reason='llm_done')
-                return AgentResponse(text=final, tool_calls=tool_calls_made)
-            final = 'I hit the tool-call limit. Please try a simpler request.'
-        except Exception as e:
-            logger.exception('LLM error: %s', e)
-            final = f'LLM error: {e}'
+                total_ms = (time.perf_counter() - started) * 1000
+                self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
+                                       total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
+                                       meta={'tool_count': len(tool_calls_made)})
+                return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
+            except Exception as e:
+                cloud_err = e
+                logger.warning('Cloud LLM failed, attempting offline failover: %s', e)
+                await self.connectivity.mark_offline('cloud_error')
+
+        # Offline/local failover (only when cloud was attempted/failed or we are in offline mode)
+        should_try_ollama = self.connectivity.is_offline() or cloud_err is not None
+        if should_try_ollama:
+            ollama = self._ensure_ollama_client()
+            if ollama is not None:
+                try:
+                    final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await self._run_llm_loop(
+                        client=ollama, model=getattr(self.settings, 'ollama_model', 'llama3.2') or 'llama3.2', messages=list(messages), route='offline_ollama')
+                    route = 'offline_ollama'
+                    self.memory.log_turn('user', text)
+                    self.memory.log_turn('assistant', final)
+                    await self.bus.publish('assistant_text', {'text': final, 'fast_lane': False, 'route': route})
+                    await self.state.set_state(AssistantState.IDLE, reason='ollama_done')
+                    total_ms = (time.perf_counter() - started) * 1000
+                    self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
+                                           total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
+                                           meta={'tool_count': len(tool_calls_made), 'cloud_error': str(cloud_err) if cloud_err else ''})
+                    return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
+                except Exception as e:
+                    logger.warning('Ollama failover failed: %s', e)
+                    cloud_err = cloud_err or e
+
+        if cloud_err is not None:
+            msg = f'LLM unavailable (cloud offline and local Ollama not reachable). {cloud_err}'
+        else:
+            msg = 'LLM is not configured. Set LLM_API_KEY in .env, or use fast commands like time, system stats, remember/recall/forget.'
         self.memory.log_turn('user', text)
-        self.memory.log_turn('assistant', final)
-        await self.bus.publish('error', {'message': final})
-        await self.state.set_state(AssistantState.IDLE, reason='error')
-        return AgentResponse(text=final, tool_calls=tool_calls_made)
+        self.memory.log_turn('assistant', msg)
+        await self.bus.publish('error', {'message': msg})
+        await self.state.set_state(AssistantState.IDLE, reason='no_llm')
+        total_ms = (time.perf_counter() - started) * 1000
+        self._record_telemetry(user_text=text, route='offline_ollama' if self.connectivity.is_offline() else 'cloud',
+                               llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms, total_ms=total_ms,
+                               tool_ok=False, tool_errors=tool_errors, meta={'error': str(cloud_err) if cloud_err else 'no_llm'})
+        return AgentResponse(text=msg, tool_calls=tool_calls_made, route='offline_ollama' if self.connectivity.is_offline() else 'cloud')

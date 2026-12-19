@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
@@ -69,7 +69,15 @@ class SafetyGate:
         fut = self._pending.get(req_id)
         if not fut or fut.done():
             return False
-        fut.set_result(bool(approved))
+        try:
+            loop = fut.get_loop()
+            if loop.is_running():
+                loop.call_soon_threadsafe(fut.set_result, bool(approved))
+            else:
+                fut.set_result(bool(approved))
+        except Exception:
+            if not fut.done():
+                fut.set_result(bool(approved))
         return True
 
     def resolve_by_voice(self, text: str) -> bool:

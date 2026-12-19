@@ -1,10 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ from tools.protocols import ProtocolManager, register_protocol_tools
 from tools.watchdogs import register_watchdog_tools
 from tools.rag_tools import register_rag_tools
 from core.mcp_client import MCPClientManager
+from voice.voiceprint import VoiceprintEngine
+from core.telegram_bridge import TelegramBridge
+from core.missions import MissionStore, MissionManager
+from tools.mission_tools import register_mission_tools
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +65,35 @@ class UltronRuntime:
             mcp.start_and_register(self.registry)
         except Exception as e:
             logger.warning('MCP init failed (isolated): %s', e)
+        try:
+            self.voiceprint = VoiceprintEngine(
+                mode=self.settings.voiceprint_mode,
+                threshold=self.settings.voiceprint_threshold,
+                path=self.settings.voiceprint_path,
+            )
+        except Exception as e:
+            logger.warning('Voiceprint init failed (disabled): %s', e)
+            self.voiceprint = VoiceprintEngine(mode='off')
+        self.mission_manager = None
+        try:
+            mission_store = MissionStore(self.settings.memory_db_path)
+            self.mission_manager = MissionManager(
+                store=mission_store,
+                bus=self.bus,
+                tool_executor=self.agent._execute_tool,
+                tool_tier_lookup=lambda name: (self.registry.get(name).tier if self.registry.get(name) else 1),
+            )
+            register_mission_tools(self.registry, self.mission_manager, agent=self.agent)
+            self.agent.mission_manager = self.mission_manager
+        except Exception as e:
+            logger.warning('Mission system init failed (isolated): %s', e)
+            self.mission_manager = None
+        self.telegram = None
+        try:
+            self.telegram = TelegramBridge(settings=self.settings, agent=self.agent, bus=self.bus, safety=self.safety)
+        except Exception as e:
+            logger.warning('Telegram bridge init failed (isolated): %s', e)
+            self.telegram = None
         self.clients: list[asyncio.Queue] = []
         self._server_loop: asyncio.AbstractEventLoop | None = None
         self._voice_thread: threading.Thread | None = None
@@ -112,8 +146,37 @@ class UltronRuntime:
 
 
 runtime = UltronRuntime()
-app = FastAPI(title='ULTRON HUD')
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    import os
+    runtime._server_loop = asyncio.get_running_loop()
+    try:
+        await runtime.bus.publish('voiceprint_status', runtime.voiceprint.status_payload(None))
+    except Exception:
+        pass
+    # start voice loop in background thread (non-blocking, degrades cleanly)
+    if not os.environ.get('PYTEST_CURRENT_TEST'):
+        try:
+            if runtime.telegram:
+                runtime.telegram.start_background()
+        except Exception as e:
+            logger.warning('Telegram startup failed: %s', e)
+        try:
+            if runtime.mission_manager:
+                await runtime.mission_manager.resume_unfinished()
+        except Exception as e:
+            logger.warning('Mission resume failed: %s', e)
+        try:
+            runtime.start_voice_background()
+        except Exception as e:
+            logger.warning('Voice startup failed: %s', e)
+    yield
+
+
+app = FastAPI(title='ULTRON HUD', lifespan=lifespan)
 app.mount('/static', StaticFiles(directory=str(STATIC_DIR)), name='static')
 
 
@@ -125,12 +188,24 @@ async def index():
 
 @app.get('/api/status')
 async def status():
+    vp = {}
+    try:
+        vp = runtime.voiceprint.status_payload(None)
+    except Exception:
+        vp = {'state': 'OFF', 'enrolled': False, 'mode': 'off'}
+    connectivity = 'ONLINE'
+    try:
+        connectivity = runtime.agent.connectivity.mode
+    except Exception:
+        pass
     return {
         'state': runtime.state.state.value,
         'assistant': runtime.settings.assistant_name,
         'sfx_volume': runtime.settings.sfx_volume,
         'voice_volume': runtime.settings.voice_volume,
         'fx_enabled': runtime.settings.fx_enabled,
+        'voiceprint': vp,
+        'connectivity': connectivity,
     }
 
 
@@ -209,17 +284,28 @@ async def api_settings(req: Request):
     return {'ok': True, 'sfx_volume': runtime.settings.sfx_volume, 'voice_volume': runtime.settings.voice_volume, 'fx_enabled': runtime.settings.fx_enabled}
 
 
-@app.on_event('startup')
-async def _startup():
-    import os
-    runtime._server_loop = asyncio.get_running_loop()
-    # start voice loop in background thread (non-blocking, degrades cleanly)
-    if os.environ.get('PYTEST_CURRENT_TEST'):
-        return
+@app.get('/api/telemetry')
+async def api_telemetry(limit: int = 20):
+    limit = max(1, min(int(limit), 50))
     try:
-        runtime.start_voice_background()
+        rows = runtime.agent.telemetry.recent(limit=limit)
+        summary = runtime.agent.telemetry.summary(limit=limit)
     except Exception as e:
-        logger.warning('Voice startup failed: %s', e)
+        return JSONResponse({'ok': False, 'error': str(e), 'turns': [], 'summary': {}}, status_code=500)
+    return {'ok': True, 'turns': rows, 'summary': summary}
+
+
+@app.get('/api/missions')
+async def api_missions(limit: int = 20):
+    try:
+        mm = getattr(runtime, 'mission_manager', None)
+        missions = mm.store.list_missions(limit=limit) if mm else []
+        return {'ok': True, 'missions': missions}
+    except Exception as e:
+        return JSONResponse({'ok': False, 'error': str(e), 'missions': []}, status_code=500)
+
+
+
 
 
 def create_app() -> FastAPI:

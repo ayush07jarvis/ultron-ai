@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 class TranscriptResult:
     text: str
     timed_out: bool = False
+    audio: np.ndarray | None = None
 
 
 class SpeechListener:
@@ -110,21 +111,29 @@ class SpeechListener:
                 audio_bytes = b''.join(voiced)
                 audio = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
                 if len(audio) < self.sample_rate * min_speech_seconds:
-                    return TranscriptResult('', timed_out=True)
-                return TranscriptResult(self._transcribe(audio), timed_out=False)
+                    return TranscriptResult('', timed_out=True, audio=audio)
+                return TranscriptResult(self._transcribe(audio), timed_out=False, audio=audio)
         except Exception as e:
             logger.warning('Microphone listen failed: %s', e)
             return TranscriptResult('', timed_out=True)
 
     def wait_for_voice(self, timeout_seconds: float = 1.0) -> bool:
         """Detect whether speech starts within timeout. Used for barge-in."""
+        ok, _ = self.wait_for_voice_sample(timeout_seconds=timeout_seconds)
+        return ok
+
+    def wait_for_voice_sample(self, timeout_seconds: float = 1.0, max_capture_seconds: float = 1.2) -> tuple[bool, np.ndarray | None]:
+        """Detect speech start and capture a short sample for verification."""
         try:
             import sounddevice as sd
             vad = self._ensure_vad()
         except Exception:
-            return False
+            return False, None
         q: queue.Queue[bytes] = queue.Queue()
         start = time.time()
+        voiced: list[bytes] = []
+        triggered = False
+        last_voice = start
         def callback(indata, frames, time_info, status):
             q.put(bytes(indata))
         try:
@@ -134,19 +143,45 @@ class SpeechListener:
                         frame = q.get(timeout=0.1)
                     except queue.Empty:
                         continue
+                    is_speech = False
                     try:
                         if vad == 'energy':
                             samples = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
                             energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
-                            if energy > 0.012:
-                                return True
-                        elif vad.is_speech(frame, self.sample_rate):
-                            return True
+                            is_speech = energy > 0.012
+                        else:
+                            is_speech = vad.is_speech(frame, self.sample_rate)
                     except Exception:
-                        continue
+                        is_speech = False
+                    if is_speech:
+                        triggered = True
+                        voiced.append(frame)
+                        last_voice = time.time()
+                        # capture a short sample for speaker verification
+                        cap_start = time.time()
+                        while time.time() - cap_start < max_capture_seconds:
+                            try:
+                                f2 = q.get(timeout=0.1)
+                            except queue.Empty:
+                                continue
+                            voiced.append(f2)
+                            try:
+                                if vad == 'energy':
+                                    s2 = np.frombuffer(f2, dtype=np.int16).astype(np.float32) / 32768.0
+                                    e2 = float(np.sqrt(np.mean(s2*s2) + 1e-9))
+                                    if e2 > 0.012:
+                                        last_voice = time.time()
+                                elif vad.is_speech(f2, self.sample_rate):
+                                    last_voice = time.time()
+                            except Exception:
+                                pass
+                            if time.time() - last_voice >= 0.25:
+                                break
+                        audio = np.frombuffer(b''.join(voiced), dtype=np.int16).astype(np.float32) / 32768.0
+                        return True, audio
         except Exception:
-            return False
-        return False
+            return False, None
+        return False, None
 
     def _transcribe(self, audio: np.ndarray) -> str:
         try:

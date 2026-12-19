@@ -1,12 +1,14 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import io
 import logging
 import math
 import re
+import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -33,6 +35,8 @@ class TTSEngine:
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._speaking = False
+        self.last_first_audio_ms: float = 0.0
+        self.last_tts_route: str = 'edge'
 
     @property
     def speaking(self) -> bool:
@@ -123,12 +127,48 @@ class TTSEngine:
         except Exception as e:
             logger.debug('SFX playback failed: %s', e)
 
+    def _speak_local_fallback(self, text: str) -> bool:
+        """Offline/local TTS fallback (pyttsx3 or Windows SAPI)."""
+        if not text or self._stop_event.is_set():
+            return False
+        # Try pyttsx3 first (optional)
+        try:
+            import pyttsx3  # type: ignore
+            engine = pyttsx3.init()
+            try:
+                engine.setProperty('volume', max(0.0, min(1.0, self.voice_volume)))
+            except Exception:
+                pass
+            engine.say(text)
+            engine.runAndWait()
+            return not self._stop_event.is_set()
+        except Exception:
+            pass
+        # Windows SAPI via PowerShell (no extra python deps)
+        try:
+            safe = (text or '').replace("'", "''")
+            cmd = [
+                'powershell', '-NoProfile', '-Command',
+                "Add-Type -AssemblyName System.Speech; "
+                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                f"$s.Volume=[int]({max(0, min(100, int(self.voice_volume*100)))}); "
+                f"$s.Speak('{safe}');"
+            ]
+            subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            return not self._stop_event.is_set()
+        except Exception as e:
+            logger.warning('Local TTS fallback failed: %s', e)
+            return False
+
     async def speak_text(self, text: str) -> bool:
         self._reset_stop()
+        self.last_first_audio_ms = 0.0
+        self.last_tts_route = 'edge'
         sentences = split_sentences(text)
         if not sentences:
             return False
         self._speaking = True
+        started = time.perf_counter()
         try:
             # pre-synthesize first sentence
             next_task = asyncio.create_task(self._synthesize_mp3(sentences[0]))
@@ -145,13 +185,24 @@ class TTSEngine:
                     next_task = asyncio.create_task(self._synthesize_mp3(sentences[i + 1]))
                 else:
                     next_task = None
+                played = False
                 if mp3 and not self._stop_event.is_set():
                     try:
                         samples, sr = self._decode_mp3(mp3)
                         samples = self._apply_ultron_fx(samples, sr)
+                        if self.last_first_audio_ms == 0.0:
+                            self.last_first_audio_ms = (time.perf_counter() - started) * 1000
                         self._play_samples(samples, sr, self.voice_volume)
+                        played = True
+                        self.last_tts_route = 'edge'
                     except Exception as e:
                         logger.warning('TTS playback failed: %s', e)
+                if not played and not self._stop_event.is_set():
+                    # Offline fallback for this sentence
+                    self.last_tts_route = 'local_fallback'
+                    if self.last_first_audio_ms == 0.0:
+                        self.last_first_audio_ms = (time.perf_counter() - started) * 1000
+                    await asyncio.to_thread(self._speak_local_fallback, sentence)
                 if next_task is None:
                     break
             return not self._stop_event.is_set()

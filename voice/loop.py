@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import logging
@@ -15,6 +15,7 @@ from voice.ducking import AudioDucker
 from voice.tts import TTSEngine
 from voice.vad_stt import SpeechListener
 from voice.wake_word import WakeWordDetector
+from voice.voiceprint import VoiceprintEngine
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +41,40 @@ class VoiceLoop:
         self.listener = SpeechListener(stt_model=settings.stt_model, mic_device=settings.mic_device)
         self.wake = WakeWordDetector(wake_word=settings.wake_word, enabled=settings.wake_word_enabled)
         self.ducker = AudioDucker(duck_volume=settings.duck_volume)
+        try:
+            self.voiceprint = VoiceprintEngine(
+                mode=getattr(settings, 'voiceprint_mode', 'auto'),
+                threshold=float(getattr(settings, 'voiceprint_threshold', 0.78)),
+                path=getattr(settings, 'voiceprint_path', 'data/voiceprint.npy'),
+            )
+        except Exception as e:
+            logger.warning('Voiceprint init failed (disabled): %s', e)
+            self.voiceprint = VoiceprintEngine(mode='off')
         self._ptt_event = threading.Event()
         self._stop = threading.Event()
         self._active_until = 0.0
         self._ptt_listener = None
 
+
+    async def _publish_voiceprint_status(self, result=None):
+        try:
+            payload = self.voiceprint.status_payload(result)
+            await self.bus.publish('voiceprint_status', payload)
+        except Exception as e:
+            logger.warning('Voiceprint status publish failed: %s', e)
+
+    def _verify_voice(self, audio):
+        try:
+            return self.voiceprint.verify_audio(audio, sr=self.listener.sample_rate)
+        except Exception as e:
+            logger.warning('Voiceprint verify failed (fail-open for off/unavailable): %s', e)
+            # fail safe: do not block if engine errors; treat as not matched only when strict/confirm required
+            mode = getattr(self.voiceprint, 'effective_mode', lambda: 'off')()
+            if mode == 'off':
+                from voice.voiceprint import VoiceprintResult
+                return VoiceprintResult(matched=True, score=0.0, enrolled=False, mode='off', reason='verify_error')
+            from voice.voiceprint import VoiceprintResult
+            return VoiceprintResult(matched=False, score=0.0, enrolled=getattr(self.voiceprint, 'enrolled', False), mode=mode, reason='verify_error')
 
     async def _on_confirmation_request(self, event):
         req = event.get('payload') or {}
@@ -70,7 +100,14 @@ class VoiceLoop:
         result = await asyncio.to_thread(self.listener.listen_for_speech, 6.0, 0.8, 0.2)
         t = (result.text or '').strip().lower()
         if t in {'sure','yes','confirm','approve','do it'}:
-            self.safety.resolve(req['id'], True)
+            vp = self._verify_voice(getattr(result, 'audio', None))
+            await self._publish_voiceprint_status(vp)
+            mode = self.voiceprint.effective_mode()
+            if mode in {'confirm_only', 'strict'} and not vp.matched:
+                self.safety.resolve(req['id'], False)
+                await self._speak_with_barge_in('Voice not verified. Confirmation denied.')
+            else:
+                self.safety.resolve(req['id'], True)
         else:
             self.safety.resolve(req['id'], False)
             if t:
@@ -130,8 +167,18 @@ class VoiceLoop:
         # monitor for barge-in
         while not done.is_set():
             if self.tts.speaking:
-                barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
+                if self.voiceprint.effective_mode() == 'strict':
+                    barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
+                else:
+                    barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
+                    sample = None
                 if barged:
+                    if self.voiceprint.effective_mode() == 'strict':
+                        vp = self._verify_voice(sample)
+                        await self._publish_voiceprint_status(vp)
+                        if not vp.matched:
+                            # ignore non-owner barge-in
+                            continue
                     interrupted['value'] = True
                     self.tts.stop()
                     done.set()
@@ -143,12 +190,21 @@ class VoiceLoop:
             pass
         return not interrupted['value']
 
-    async def handle_command_text(self, text: str) -> bool:
+    async def handle_command_text(self, text: str, audio=None) -> bool:
         text = (text or '').strip()
         if not text:
             return True
         if await self._handle_confirmation_voice(text):
             return True
+        # Strict mode: verify speaker on every command
+        if self.voiceprint.effective_mode() == 'strict':
+            vp = self._verify_voice(audio)
+            await self._publish_voiceprint_status(vp)
+            if not vp.matched:
+                await self.bus.publish('assistant_text', {'text': 'Voice not verified. Ignoring command.', 'fast_lane': True})
+                await self._set_state(AssistantState.LISTENING, 'voice_rejected')
+                self._active_until = time.time() + self.settings.listen_window_seconds
+                return True
         if text.lower().strip() in {'standby', 'go to standby', 'ultron standby'}:
             await self.bus.publish('assistant_text', {'text': 'Standing by.', 'fast_lane': True})
             await self._set_state(AssistantState.SPEAKING, 'standby_reply')
@@ -165,6 +221,14 @@ class VoiceLoop:
         resp = await self.agent.handle_text(text)
         await self._set_state(AssistantState.SPEAKING, 'response')
         completed = await self._speak_with_barge_in(resp.text)
+        try:
+            tid = getattr(self.agent, 'last_telemetry_id', None)
+            if tid and hasattr(getattr(self.agent, 'telemetry', None), 'update_turn'):
+                self.agent.telemetry.update_turn(tid, tts_first_audio_ms=float(getattr(self.tts, 'last_first_audio_ms', 0.0) or 0.0))
+            if getattr(self.tts, 'last_tts_route', '') == 'local_fallback' and hasattr(self.agent, 'connectivity'):
+                await self.agent.connectivity.mark_offline('tts_fallback')
+        except Exception:
+            pass
         if not completed:
             # barge-in happened
             await self._set_state(AssistantState.LISTENING, 'barge_in')
@@ -176,11 +240,17 @@ class VoiceLoop:
 
     async def listen_and_handle_once(self, timeout: float = 8.0) -> bool:
         await self._set_state(AssistantState.LISTENING, 'listen')
+        t0 = time.perf_counter()
         result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.8, 0.2)
+        stt_ms = (time.perf_counter() - t0) * 1000
         if not result.text:
             return True
         logger.info('Heard: %s', result.text)
-        return await self.handle_command_text(result.text)
+        try:
+            self.agent.last_stt_ms = stt_ms
+        except Exception:
+            pass
+        return await self.handle_command_text(result.text, audio=getattr(result, 'audio', None))
 
     async def run(self) -> None:
         if not self.listener.audio_devices_available():
@@ -189,6 +259,7 @@ class VoiceLoop:
             return
         self.start_ptt_hotkey()
         print(f"{self.settings.assistant_name} voice mode ready. Wake word: '{self.settings.wake_word}' (transcript-based) or PTT {self.settings.ptt_hotkey}. Say 'standby' to sleep.")
+        await self._publish_voiceprint_status(None)
         await self._set_state(AssistantState.IDLE, 'startup')
         try:
             while not self._stop.is_set():
@@ -217,12 +288,18 @@ class VoiceLoop:
                     if result.text:
                         logger.info('Idle heard: %s', result.text)
                         if self.wake.heard_wake_word(result.text):
+                            if self.voiceprint.effective_mode() == 'strict':
+                                vp = self._verify_voice(getattr(result, 'audio', None))
+                                await self._publish_voiceprint_status(vp)
+                                if not vp.matched:
+                                    logger.info('Wake word rejected by voiceprint (score=%.3f)', vp.score)
+                                    continue
                             cmd = self.wake.extract_command_after_wake(result.text)
                             self.ducker.duck()
                             self.tts.play_sfx('awaken')
                             self._active_until = time.time() + self.settings.listen_window_seconds
                             if cmd:
-                                await self.handle_command_text(cmd)
+                                await self.handle_command_text(cmd, audio=getattr(result, 'audio', None))
                             else:
                                 await self._set_state(AssistantState.LISTENING, 'wake_word')
                     continue
