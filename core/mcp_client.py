@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -32,8 +33,11 @@ class MCPStdioClient:
     def start(self) -> None:
         if self.proc and self.proc.poll() is None:
             return
+        cmd = self.config.command
+        if os.name == 'nt' and cmd.lower() in {'npx', 'npm'}:
+            cmd = cmd + '.cmd'
         self.proc = subprocess.Popen(
-            [self.config.command, *self.config.args],
+            [cmd, *self.config.args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

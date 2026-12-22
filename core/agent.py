@@ -46,6 +46,12 @@ class Agent:
         self.last_telemetry_id: int | None = None
         self.last_stt_ms: float = 0.0
 
+    def _llm_timeout(self) -> float:
+        try:
+            return max(5.0, float(getattr(self.settings, 'llm_timeout_seconds', 15.0) or 15.0))
+        except Exception:
+            return 15.0
+
     def _ensure_client(self):
         if self._client is not None:
             return self._client
@@ -55,7 +61,7 @@ class Agent:
             from openai import OpenAI
             kwargs = {
                 'api_key': self.settings.llm_api_key,
-                'timeout': 20.0,
+                'timeout': self._llm_timeout(),
                 'max_retries': 0,
             }
             if self.settings.llm_base_url:
@@ -73,7 +79,7 @@ class Agent:
             from openai import OpenAI
             base = (getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').rstrip('/')
             # Ollama OpenAI-compatible endpoint
-            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': 20.0, 'max_retries': 0}
+            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': self._llm_timeout(), 'max_retries': 0}
             self._ollama_client = OpenAI(**kwargs)
             return self._ollama_client
         except Exception as e:
@@ -292,7 +298,7 @@ class Agent:
 
     # ---------------- LLM loop ----------------
     def _system_prompt(self) -> str:
-        facts = self.memory.recall_facts('', limit=10)
+        facts = self.memory.recall_facts('', limit=6)
         facts_text = '\n'.join([f"- {f['key']}: {f['value']}" for f in facts]) or '- none'
         return (
             f"You are {self.settings.assistant_name}, a concise JARVIS-style desktop assistant. "
@@ -311,11 +317,18 @@ class Agent:
         except Exception as e:
             logger.warning('Telemetry record failed: %s', e)
 
+    def _llm_max_tokens(self) -> int:
+        try:
+            return max(128, int(getattr(self.settings, 'llm_max_tokens', 384) or 384))
+        except Exception:
+            return 384
+
     async def _run_llm_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
         tool_calls_made: list[dict[str, Any]] = []
         tool_exec_ms = 0.0
         llm_ttft_ms = 0.0
         tool_errors = 0
+        max_tokens = self._llm_max_tokens()
         for i in range(5):
             t0 = time.perf_counter()
             resp = client.chat.completions.create(
@@ -324,6 +337,7 @@ class Agent:
                 tools=self.registry.schemas(),
                 tool_choice='auto',
                 temperature=0.3,
+                max_tokens=max_tokens,
             )
             if i == 0:
                 llm_ttft_ms = (time.perf_counter() - t0) * 1000
@@ -349,7 +363,12 @@ class Agent:
             content = (msg.content or '').strip()
             finish_reason = getattr(resp.choices[0], 'finish_reason', None)
             if not content:
-                # Empty content is a hard failure (common when model burns tokens on hidden reasoning).
+                # Some Gemini-compatible models occasionally return empty content (e.g. reasoning/token budgeting).
+                # Retry once with a plain nudge before failing.
+                if i < 4:
+                    messages.append({'role': 'assistant', 'content': ''})
+                    messages.append({'role': 'user', 'content': 'Reply with a short plain-text answer only.'})
+                    continue
                 raise RuntimeError(f'LLM returned empty content (finish_reason={finish_reason})')
             return content, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
         return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
@@ -376,7 +395,7 @@ class Agent:
         messages: list[dict[str, Any]] = [
             {'role': 'system', 'content': self._system_prompt()},
         ]
-        for turn in self.memory.recent_turns(limit=8):
+        for turn in self.memory.recent_turns(limit=4):
             messages.append({'role': turn['role'], 'content': turn['content']})
         messages.append({'role': 'user', 'content': text})
 

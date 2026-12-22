@@ -27,11 +27,14 @@ def split_sentences(text: str) -> list[str]:
 
 
 class TTSEngine:
-    def __init__(self, voice: str = 'en-US-ChristopherNeural', voice_volume: float = 0.85, sfx_volume: float = 0.35, fx_enabled: bool = False):
+    def __init__(self, voice: str = 'en-US-ChristopherNeural', voice_volume: float = 0.85, sfx_volume: float = 0.35, fx_enabled: bool = False, speaker_device: str = '', speech_rate: int = 0, fx_depth: float = 0.35):
         self.voice = voice
         self.voice_volume = max(0.0, min(1.0, voice_volume))
         self.sfx_volume = max(0.0, min(1.0, sfx_volume))
         self.fx_enabled = fx_enabled
+        self.speaker_device = (speaker_device or '').strip()
+        self.speech_rate = int(max(-30, min(30, speech_rate)))
+        self.fx_depth = float(max(0.0, min(1.0, fx_depth)))
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._speaking = False
@@ -53,9 +56,19 @@ class TTSEngine:
     def _reset_stop(self) -> None:
         self._stop_event.clear()
 
+    def _edge_rate_str(self) -> str:
+        r = int(max(-30, min(30, getattr(self, 'speech_rate', 0) or 0)))
+        sign = '+' if r >= 0 else ''
+        return f"{sign}{r}%"
+
     async def _synthesize_mp3(self, text: str) -> bytes:
         import edge_tts
-        communicate = edge_tts.Communicate(text, self.voice)
+        rate = self._edge_rate_str()
+        try:
+            communicate = edge_tts.Communicate(text, self.voice, rate=rate)
+        except TypeError:
+            # older edge-tts signature fallback
+            communicate = edge_tts.Communicate(text, self.voice)
         buf = bytearray()
         async for chunk in communicate.stream():
             if self._stop_event.is_set():
@@ -73,8 +86,10 @@ class TTSEngine:
     def _apply_ultron_fx(self, samples: np.ndarray, sr: int) -> np.ndarray:
         if not self.fx_enabled or len(samples) == 0:
             return samples
-        # subtle pitch drop ~ -1.5 semitones via simple resample
-        factor = 2 ** (-1.5 / 12.0)
+        depth = float(max(0.0, min(1.0, getattr(self, 'fx_depth', 0.35) or 0.0)))
+        # subtle pitch drop scales with depth (0..~2.2 semitones)
+        semitones = -0.4 - (depth * 1.8)
+        factor = 2 ** (semitones / 12.0)
         new_len = max(1, int(len(samples) / factor))
         x_old = np.linspace(0, 1, len(samples), endpoint=False)
         x_new = np.linspace(0, 1, new_len, endpoint=False)
@@ -83,10 +98,10 @@ class TTSEngine:
         delay = max(1, int(sr * 0.012))
         reson = np.copy(pitched)
         if len(reson) > delay:
-            reson[delay:] += 0.12 * pitched[:-delay]
+            reson[delay:] += (0.04 + 0.18 * depth) * pitched[:-delay]
         # tight room reverb (two short comb echoes)
         out = np.copy(reson)
-        for d_ms, gain in ((23, 0.08), (41, 0.05)):
+        for d_ms, gain in ((23, 0.03 + 0.12 * depth), (41, 0.02 + 0.08 * depth)):
             d = int(sr * d_ms / 1000)
             if len(out) > d:
                 out[d:] += gain * reson[:-d]
@@ -95,12 +110,23 @@ class TTSEngine:
         out = out / max(1.0, peak)
         return out.astype(np.float32)
 
+    def _resolve_output_device(self):
+        dev = (getattr(self, 'speaker_device', '') or '').strip()
+        if not dev or dev.lower() in {'auto', 'default', 'system', 'system default'}:
+            return None
+        try:
+            # allow numeric index
+            return int(dev)
+        except Exception:
+            return dev
+
     def _play_samples(self, samples: np.ndarray, sr: int, volume: float) -> None:
         import sounddevice as sd
         if len(samples) == 0:
             return
         audio = np.clip(samples * volume, -1.0, 1.0)
-        sd.play(audio, sr)
+        device = self._resolve_output_device()
+        sd.play(audio, sr, device=device)
         # wait in small chunks so we can barge-in
         while sd.get_stream() is not None and sd.get_stream().active:
             if self._stop_event.is_set():
