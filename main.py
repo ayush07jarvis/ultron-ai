@@ -3,9 +3,56 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import sys
 import threading
 import time
 import webbrowser
+
+
+def _app_base_dir() -> str:
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable) if getattr(sys, "executable", None) else os.getcwd()
+        parent = os.path.dirname(exe_dir)
+        for cand in (exe_dir, parent):
+            if os.path.exists(os.path.join(cand, '.env')) or os.path.exists(os.path.join(cand, 'mcp_servers.json')):
+                return cand
+        return exe_dir
+    return os.getcwd()
+
+
+def _fix_frozen_stdio() -> None:
+    """PyInstaller --noconsole can leave stdout/stderr as None; guard for libs that write to them."""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        base = _app_base_dir()
+        # Stabilize CWD so relative .env/data paths work when launched from shortcuts/dist.
+        try:
+            os.chdir(base)
+        except Exception:
+            pass
+        log_dir = os.path.join(base, "data")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "ultron_runtime.log")
+        f = open(log_path, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = f
+        if sys.stderr is None:
+            sys.stderr = f
+    except Exception:
+        # last-resort null sink
+        try:
+            import io
+            if sys.stdout is None:
+                sys.stdout = io.StringIO()
+            if sys.stderr is None:
+                sys.stderr = io.StringIO()
+        except Exception:
+            pass
+
+
+_fix_frozen_stdio()
 
 from config import load_settings
 from core.agent import Agent
@@ -27,13 +74,24 @@ from tools.rag_tools import register_rag_tools
 from tools.mission_tools import register_mission_tools
 from tools.timeline_tools import register_timeline_tools
 from tools.briefing_tools import register_briefing_tools
+from tools.contact_tools import register_contact_tools
+from tools.email_tools import register_email_tools
+from tools.call_tools import register_call_tools
+from tools.instagram_tools import register_instagram_tools
+from tools.whatsapp_tools import register_whatsapp_tools
+from core.comms_hub import CommsHub
+from tools.comms_tools import register_comms_tools
 from core.briefing import BriefingManager
 from core.mcp_supervisor import MCPClientManager
 from core.focus_shield import FocusShield
 from core.telegram_bridge import TelegramBridge
 from core.missions import MissionStore, MissionManager
+from core.email_watcher import EmailWatcher
+from core.telephony import TelephonyManager
+from core.escalation import CallEscalationManager
 from memory.timeline import PrivacyController, TimelineStore, TimelineSampler
 from memory.episodic import EpisodicMemory
+from memory.contacts import ContactStore
 
 
 def setup_logging() -> None:
@@ -45,6 +103,14 @@ def setup_logging() -> None:
 
 def build_runtime():
     settings = load_settings()
+    try:
+        from core.user_prefs import UserPrefs
+        prefs = UserPrefs('data/user_prefs.json')
+        prefs.load()
+        prefs.apply_to_settings(settings)
+        settings._user_prefs = prefs  # runtime-only, non-secret
+    except Exception as e:
+        logging.getLogger(__name__).warning('User prefs load failed (using defaults): %s', e)
     bus = EventBus()
     state = StateMachine(bus)
     safety = SafetyGate(bus)
@@ -61,13 +127,18 @@ def build_runtime():
     register_web_media_tools(registry, settings)
     register_vision_tools(registry, settings, privacy=privacy)
     register_workspace_tools(registry, settings)
-    productivity = register_productivity_tools(registry, settings, bus, focus_shield=focus_shield)
+    productivity = register_productivity_tools(registry, settings, bus, focus_shield=focus_shield, register_send_email=False)
+    contacts = ContactStore(settings.memory_db_path)
+    register_contact_tools(registry, contacts)
+    email_hub = register_email_tools(registry, settings, contacts=contacts, bus=bus)
     agent = Agent(settings=settings, bus=bus, state=state, registry=registry, memory=memory, safety=safety)
     agent.productivity = productivity
     agent.focus_shield = focus_shield
     agent.privacy_controller = privacy
     agent.timeline_store = timeline_store
     agent.episodic_memory = episodic
+    agent.contacts = contacts
+    agent.email_hub = email_hub
 
     # Milestone 5: protocols, watchdogs, RAG, MCP
     protocol_manager = ProtocolManager('protocols.json', executor=agent._execute_tool, registry=registry)
@@ -93,6 +164,48 @@ def build_runtime():
         agent.telegram_bridge = telegram
     except Exception as e:
         logging.getLogger(__name__).warning('Telegram bridge init failed (isolated): %s', e)
+
+    try:
+        watcher = EmailWatcher(email_hub=email_hub, bus=bus, focus_shield=focus_shield, poll_interval_sec=int(getattr(settings, 'email_poll_interval_sec', 0) or 0))
+        watcher.start()
+        agent.email_watcher = watcher
+    except Exception as e:
+        logging.getLogger(__name__).warning('Email watcher init failed (isolated): %s', e)
+
+    try:
+        telephony = TelephonyManager(settings=settings, bus=bus, agent=agent, contacts=contacts)
+        escalation = CallEscalationManager(settings=settings, bus=bus, telephony=telephony, safety=safety)
+        safety.set_escalation(escalation)
+        register_call_tools(registry, telephony, contacts=contacts, settings=settings)
+        agent.telephony = telephony
+        agent.escalation = escalation
+        if not telephony.configured():
+            logging.getLogger(__name__).info('Telephony disabled (Twilio not configured). Dry-run=%s', bool(getattr(settings,'comms_dry_run',False)))
+    except Exception as e:
+        logging.getLogger(__name__).warning('Telephony init failed (isolated): %s', e)
+
+    try:
+        ig = register_instagram_tools(registry, settings, bus=bus, contacts=contacts)
+        agent.instagram = ig
+        if not ig.configured():
+            logging.getLogger(__name__).info('Instagram tools disabled (IG_ACCESS_TOKEN/IG_USER_ID not configured).')
+    except Exception as e:
+        logging.getLogger(__name__).warning('Instagram init failed (isolated): %s', e)
+
+    try:
+        wa = register_whatsapp_tools(registry, settings, bus=bus, contacts=contacts, agent=agent)
+        agent.whatsapp = wa
+        if not wa.configured():
+            logging.getLogger(__name__).info('WhatsApp tools disabled (WHATSAPP_ACCESS_TOKEN/PHONE_NUMBER_ID not configured).')
+    except Exception as e:
+        logging.getLogger(__name__).warning('WhatsApp init failed (isolated): %s', e)
+
+    try:
+        comms_hub = CommsHub(email_hub=locals().get('email_hub'), telephony=locals().get('telephony'), instagram=locals().get('ig'), whatsapp=locals().get('wa'), contacts=contacts, bus=bus, settings=settings)
+        register_comms_tools(registry, comms_hub)
+        agent.comms_hub = comms_hub
+    except Exception as e:
+        logging.getLogger(__name__).warning('Comms hub init failed (isolated): %s', e)
 
     try:
         mission_store = MissionStore(settings.memory_db_path)
@@ -148,10 +261,10 @@ async def _confirm_cli(safety: SafetyGate, req: dict) -> None:
     print(f"[CONFIRMATION TIER {tier}] action={req.get('action')} preview={preview}")
     if tier == 3:
         print("Tier 3 requires HUD Allow (not available in text mode). Denying.")
-        safety.resolve(req['id'], False)
+        safety.resolve(req['id'], False, resolved_via='cli')
         return
     ans = await asyncio.to_thread(input, "Approve? (yes/no): ")
-    safety.resolve(req['id'], ans.strip().lower() in {'yes','y','sure','approve'})
+    safety.resolve(req['id'], ans.strip().lower() in {'yes','y','sure','approve'}, resolved_via='cli')
 
 
 async def run_text_mode() -> int:
@@ -318,8 +431,9 @@ def run_hud_mode(open_browser: bool = False, tray: bool = False) -> int:
         except Exception:
             pass
 
-    # auto-tuck on standby (tray/browser/native)
-    if tray:
+    # auto-tuck on standby (tray/browser/native) - enabled by --tray or user pref
+    auto_tuck = bool(tray or getattr(runtime.settings, 'auto_tuck_on_standby', False))
+    if auto_tuck:
         async def _on_state(ev):
             payload = ev.get('payload') or {}
             if payload.get('to') == 'IDLE' and payload.get('reason') == 'standby':
@@ -354,22 +468,39 @@ def run_hud_mode(open_browser: bool = False, tray: bool = False) -> int:
             pass
         return 0
 
-    # Try native pywebview window, fallback to browser
+    # Native window only (no browser fallback)
     try:
         import webview
+
+        def _on_closed():
+            # ensure full process exit (voice/uvicorn threads may still be alive)
+            import os as _os
+            _os._exit(0)
+
         window['obj'] = webview.create_window('ULTRON', url, width=1320, height=860, frameless=True, easy_drag=True, background_color='#0A0A0D')
-        webview.start()
-        return 0
-    except Exception as e:
-        logging.getLogger(__name__).warning('pywebview unavailable (%s), falling back to browser.', e)
-        webbrowser.open(url)
-        print(f'ULTRON HUD running at {url}')
         try:
-            while t.is_alive():
-                time.sleep(1)
-        except KeyboardInterrupt:
+            window['obj'].events.closed += _on_closed
+        except Exception:
             pass
-        return 0
+        try:
+            webview.start(gui='edgechromium')
+        except Exception:
+            webview.start()
+        import os as _os
+        _os._exit(0)
+    except Exception as e:
+        logging.getLogger(__name__).error('Native window unavailable (%s). Browser fallback is disabled (native window only).', e)
+        return 1
+
+
+def run_doctor_mode() -> int:
+    try:
+        from core.doctor import run_doctor
+        _results, code = run_doctor(as_dict=False)
+        return code
+    except Exception as e:
+        print(f'ULTRON doctor failed: {e}')
+        return 1
 
 
 def run_enroll_voice() -> int:
@@ -440,12 +571,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--browser', action='store_true', help='Run HUD in browser mode')
     p.add_argument('--tray', action='store_true', help='Enable system tray controls (optional; requires pystray+Pillow)')
     p.add_argument('--enroll-voice', action='store_true', help='Enroll local voiceprint (records 4 phrases)')
+    p.add_argument('--doctor', action='store_true', help='Run system diagnostics (LLM/audio/TTS/voiceprint/Ollama/Telegram/MCP)')
     return p
 
 
 def main() -> int:
     setup_logging()
     args = build_parser().parse_args()
+    if args.doctor:
+        return run_doctor_mode()
     if args.enroll_voice:
         return run_enroll_voice()
     if args.text:

@@ -167,12 +167,12 @@ class TelegramBridge:
         if lower in {'/allow', 'allow', '/approve', 'approve'}:
             # resolve oldest pending
             for req_id in list(self._pending_confirm_chat.keys()):
-                if self.safety.resolve(req_id, True):
+                if self.safety.resolve(req_id, True, resolved_via='telegram'):
                     self._send_message(chat_id, f'Approved: {req_id}')
                     return
         if lower in {'/deny', 'deny', '/cancel', 'cancel'}:
             for req_id in list(self._pending_confirm_chat.keys()):
-                if self.safety.resolve(req_id, False):
+                if self.safety.resolve(req_id, False, resolved_via='telegram'):
                     self._send_message(chat_id, f'Denied: {req_id}')
                     return
         await self.bus.publish('partial_transcript', {'text': text, 'final': True, 'source': 'telegram', 'chat_id': chat_id})
@@ -356,7 +356,7 @@ class TelegramBridge:
             return
         _, req_id, decision = (data.split(':', 2) + ['', '', ''])[:3]
         approved = decision == 'allow'
-        ok = self.safety.resolve(req_id, approved)
+        ok = self.safety.resolve(req_id, approved, resolved_via='telegram')
         if cq_id:
             self._answer_callback(cq_id, 'Approved' if approved else 'Denied')
         if chat_id is not None:

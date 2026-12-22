@@ -30,6 +30,8 @@ class VoiceLoop:
         self.agent = agent
         self.safety = safety
         self._pending_confirm = None
+        self._pending_confirm_result = None
+        self._pending_confirm_event = asyncio.Event()
         if self.safety and self.bus:
             self.bus.subscribe('confirmation_request', self._on_confirmation_request)
         if self.bus:
@@ -39,6 +41,9 @@ class VoiceLoop:
             voice_volume=settings.voice_volume,
             sfx_volume=settings.sfx_volume,
             fx_enabled=settings.fx_enabled,
+            speaker_device=getattr(settings, 'speaker_device', ''),
+            speech_rate=int(getattr(settings, 'tts_speech_rate', 0) or 0),
+            fx_depth=float(getattr(settings, 'fx_depth', 0.35) or 0.35),
         )
         self.listener = SpeechListener(stt_model=settings.stt_model, mic_device=settings.mic_device)
         self.wake = WakeWordDetector(wake_word=settings.wake_word, enabled=settings.wake_word_enabled)
@@ -95,43 +100,63 @@ class VoiceLoop:
         except Exception as e:
             logger.warning('Catch-up digest speak failed: %s', e)
 
+    def _normalize_confirm_text(self, text: str) -> str:
+        t = (text or '').strip().lower()
+        for ch in ".,!?;:\"'":
+            t = t.replace(ch, '')
+        return ' '.join(t.split())
+
+    def _is_confirm_yes(self, text: str) -> bool:
+        t = self._normalize_confirm_text(text)
+        yes = {'sure', 'yes', 'confirm', 'approve', 'do it', 'go ahead', 'proceed', 'yep', 'yeah', 'affirmative', 'okay', 'ok'}
+        if t in yes:
+            return True
+        words = set(t.split())
+        return bool(words & {'sure', 'yes', 'yep', 'yeah', 'approve', 'confirm', 'proceed'}) and not (words & {'no', 'cancel', 'dont', "don't", 'nope'})
+
+    def _is_confirm_no(self, text: str) -> bool:
+        t = self._normalize_confirm_text(text)
+        no = {'no', 'cancel', 'stop', 'deny', 'nope', 'dont', "don't", 'do not', 'negative'}
+        if t in no:
+            return True
+        words = set(t.split())
+        return bool(words & {'no', 'cancel', 'nope', 'deny', 'negative', 'stop'})
+
     async def _on_confirmation_request(self, event):
         req = event.get('payload') or {}
         self._pending_confirm = req
+        self._pending_confirm_result = None
+        self._pending_confirm_event = asyncio.Event()
         if not self.safety:
             return
         tier = int(req.get('tier', 2))
         action = req.get('action', 'action')
-        preview = req.get('preview', {})
         # Speak prompt
         if tier == 3:
             msg = f"{action} requires HUD approval. Voice confirmation is blocked."
             await self.bus.publish('assistant_text', {'text': msg, 'fast_lane': True})
             await self._speak_with_barge_in(msg)
-            self.safety.resolve(req['id'], False)
+            self.safety.resolve(req['id'], False, resolved_via='voice')
             self._pending_confirm = None
             return
         prompt = f"Confirm {action}? Say sure to proceed, or cancel."
         await self.bus.publish('assistant_text', {'text': prompt, 'fast_lane': True})
         await self._speak_with_barge_in(prompt)
-        # listen for confirmation
+        # Let the main loop capture the answer (avoids dual-mic race).
+        self._active_until = time.time() + max(15.0, float(getattr(self.settings, 'listen_window_seconds', 60)))
         await self._set_state(AssistantState.LISTENING, 'confirmation')
-        result = await asyncio.to_thread(self.listener.listen_for_speech, 6.0, 0.8, 0.2)
-        t = (result.text or '').strip().lower()
-        if t in {'sure','yes','confirm','approve','do it'}:
-            vp = self._verify_voice(getattr(result, 'audio', None))
-            await self._publish_voiceprint_status(vp)
-            mode = self.voiceprint.effective_mode()
-            if mode in {'confirm_only', 'strict'} and not vp.matched:
-                self.safety.resolve(req['id'], False)
-                await self._speak_with_barge_in('Voice not verified. Confirmation denied.')
-            else:
-                self.safety.resolve(req['id'], True)
-        else:
-            self.safety.resolve(req['id'], False)
-            if t:
-                await self._speak_with_barge_in('Cancelled.')
-        self._pending_confirm = None
+        try:
+            await asyncio.wait_for(self._pending_confirm_event.wait(), timeout=20.0)
+        except Exception:
+            # timeout -> deny by default
+            if self._pending_confirm is not None and self.safety:
+                self.safety.resolve(req['id'], False, resolved_via='voice')
+                self._pending_confirm = None
+                await self.bus.publish('assistant_text', {'text': 'Confirmation timed out. Cancelled.', 'fast_lane': True})
+        finally:
+            # if main loop resolved, just clear local ref
+            if self._pending_confirm is req:
+                self._pending_confirm = None
 
     async def _handle_confirmation_voice(self, text: str) -> bool:
         # handled inside confirmation request flow
@@ -213,6 +238,52 @@ class VoiceLoop:
         text = (text or '').strip()
         if not text:
             return True
+        # Pending confirmation: handle yes/no locally (no LLM)
+        if self._pending_confirm is not None:
+            req = self._pending_confirm
+            if self._is_confirm_yes(text):
+                vp = self._verify_voice(audio)
+                await self._publish_voiceprint_status(vp)
+                mode = self.voiceprint.effective_mode()
+                if mode in {'confirm_only', 'strict'} and not vp.matched:
+                    if self.safety:
+                        self.safety.resolve(req['id'], False, resolved_via='voice')
+                    await self.bus.publish('assistant_text', {'text': 'Voice not verified. Confirmation denied.', 'fast_lane': True})
+                    await self._speak_with_barge_in('Voice not verified. Confirmation denied.')
+                else:
+                    if self.safety:
+                        self.safety.resolve(req['id'], True, resolved_via='voice')
+                    await self.bus.publish('assistant_text', {'text': 'Confirmed.', 'fast_lane': True})
+                self._pending_confirm = None
+                self._pending_confirm_event.set()
+                self._active_until = time.time() + self.settings.listen_window_seconds
+                await self._set_state(AssistantState.LISTENING, 'active_window')
+                return True
+            if self._is_confirm_no(text):
+                if self.safety:
+                    self.safety.resolve(req['id'], False, resolved_via='voice')
+                await self.bus.publish('assistant_text', {'text': 'Cancelled.', 'fast_lane': True})
+                await self._speak_with_barge_in('Cancelled.')
+                self._pending_confirm = None
+                self._pending_confirm_event.set()
+                self._active_until = time.time() + self.settings.listen_window_seconds
+                await self._set_state(AssistantState.LISTENING, 'active_window')
+                return True
+                # If confirmation is pending but user said something else, do not send to LLM; re-prompt briefly.
+            await self.bus.publish('assistant_text', {'text': 'Pending confirmation: say "sure" to proceed or "cancel".', 'fast_lane': True})
+            self._active_until = time.time() + 15.0
+            await self._set_state(AssistantState.LISTENING, 'confirmation_pending')
+            return True
+
+        # Ignore obvious ambient/noise transcripts in active mode (reduces random LLM replies).
+        norm = self._normalize_confirm_text(text)
+        words = [w for w in norm.split() if w]
+        short_allow = {'standby','mute','unmute','pause','resume','stop','cancel','sure','yes','no','repeat','again'}
+        if len(words) <= 1 and norm not in short_allow:
+            logger.info('Ignoring short ambient transcript: %r', text)
+            self._active_until = time.time() + self.settings.listen_window_seconds
+            await self._set_state(AssistantState.LISTENING, 'active_window')
+            return True
         if await self._handle_confirmation_voice(text):
             return True
         # Strict mode: verify speaker on every command
@@ -260,7 +331,7 @@ class VoiceLoop:
     async def listen_and_handle_once(self, timeout: float = 8.0) -> bool:
         await self._set_state(AssistantState.LISTENING, 'listen')
         t0 = time.perf_counter()
-        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.8, 0.2)
+        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.45, 0.2)
         stt_ms = (time.perf_counter() - t0) * 1000
         if not result.text:
             return True
@@ -303,7 +374,7 @@ class VoiceLoop:
 
                 # wake-word via short listen cycles (best-effort transcript mode)
                 if self.settings.wake_word_enabled:
-                    result = await asyncio.to_thread(self.listener.listen_for_speech, 3.0, 0.7, 0.15)
+                    result = await asyncio.to_thread(self.listener.listen_for_speech, 2.5, 0.5, 0.15)
                     if result.text:
                         logger.info('Idle heard: %s', result.text)
                         if self.wake.heard_wake_word(result.text):

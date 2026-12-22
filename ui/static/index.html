@@ -1,982 +1,428 @@
-<!doctype html>
-<html lang="en">
+﻿<!DOCTYPE html>
+<html lang="en" class="dark">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ULTRON</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ULTRON — Acoustic Neural Orb</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = { darkMode:'class', theme:{ extend:{ fontFamily:{ sans:['Inter','system-ui','-apple-system','sans-serif'], mono:['"JetBrains Mono"','ui-monospace','SFMono-Regular','monospace'] }}}};
+  </script>
   <style>
-    :root{
-      --bg:#0A0A0D; --bg2:#111115; --panel:#141418; --panel2:#101013;
-      --red:#6E142C; --red2:#8F1D3B; --gold:#A6894B; --gold2:#B5985A;
-      --text:#F4F1EA; --muted:#b8b2a8; --line:rgba(166,137,75,.18);
-      --shadow:0 10px 40px rgba(0,0,0,.45);
-    }
-    *{box-sizing:border-box}
-    html,body{height:100%;margin:0;background:radial-gradient(1200px 800px at 50% 30%, #141216 0%, var(--bg) 55%, #050507 100%);color:var(--text);font-family:ui-sans-serif,Segoe UI,Inter,Arial,sans-serif;overflow:hidden}
-    .app{display:grid;grid-template-columns: 340px 1fr 380px;grid-template-rows: 64px 1fr 86px;height:100%;gap:14px;padding:14px}
-    .panel{background:linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.00)), var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);backdrop-filter: blur(4px)}
-    .top{grid-column:1/4;display:flex;align-items:center;justify-content:space-between;padding:0 18px}
-    .brand{display:flex;align-items:center;gap:12px;letter-spacing:.28em;font-weight:700}
-    .brand .dot{width:10px;height:10px;border-radius:50%;background:var(--red2);box-shadow:0 0 18px rgba(143,29,59,.9)}
-    .sub{color:var(--muted);font-size:12px;letter-spacing:.12em}
-    .statepill{padding:8px 12px;border:1px solid rgba(143,29,59,.45);border-radius:999px;color:#f6efe3;font-size:12px;letter-spacing:.16em;background:rgba(110,20,44,.12)}
-    .voicepill{padding:7px 10px;border:1px solid rgba(166,137,75,.18);border-radius:999px;color:var(--muted);font-size:10px;letter-spacing:.14em;background:rgba(20,10,14,.45);white-space:nowrap}
-    .voicepill.on{color:#d7c7a3;border-color:rgba(166,137,75,.35)}
-    .voicepill.ok{color:#8fd7a8;border-color:rgba(120,200,140,.35)}
-    .voicepill.bad{color:#ff8a96;border-color:rgba(255,80,100,.35)}
-    .left,.right{padding:14px;overflow:auto}
-    .center{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
-    .orb-wrap{position:relative;width:min(62vh,680px);height:min(62vh,680px);display:flex;align-items:center;justify-content:center}
-    canvas#orb{width:100%;height:100%;}
-    .caption{margin-top:10px;min-height:28px;max-width:80%;text-align:center;color:#efe8db;font-size:15px;letter-spacing:.04em;text-shadow:0 0 18px rgba(0,0,0,.8)}
-    .caption .cursor{display:inline-block;width:8px;height:14px;background:var(--gold2);margin-left:4px;vertical-align:middle;animation:blink 1s infinite}
-    @keyframes blink{50%{opacity:.1}}
-    .hint{position:absolute;top:14px;right:16px;color:rgba(244,241,234,.45);font-size:11px;letter-spacing:.12em}
-    .section-title{font-size:11px;letter-spacing:.2em;color:var(--gold2);margin:4px 0 10px 0;text-transform:uppercase}
-    .card{background:linear-gradient(180deg, rgba(143,29,59,.08), rgba(0,0,0,.0)), #121216;border:1px solid rgba(166,137,75,.14);border-radius:12px;padding:12px;margin-bottom:10px}
-    .card h4{margin:0 0 6px 0;font-size:12px;color:#f2eadf;letter-spacing:.06em}
-    .card pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;color:#ddd4c4;font-family:Consolas,ui-monospace,monospace;max-height:180px;overflow:auto}
-    .meta{font-size:11px;color:var(--muted);margin-bottom:6px}
-    .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
-    .row label{font-size:12px;color:#ddd4c4;min-width:72px}
-    input[type=range]{width:100%;accent-color:#8F1D3B}
-    .btn{background:rgba(143,29,59,.16);color:var(--text);border:1px solid rgba(143,29,59,.5);padding:8px 12px;border-radius:10px;cursor:pointer;font-size:12px;letter-spacing:.06em}
-    .btn:hover{background:rgba(143,29,59,.28)}
-    .btn.gold{background:rgba(166,137,75,.10);border-color:rgba(166,137,75,.45)}
-    .btn.ghost{background:transparent;border-color:rgba(244,241,234,.15)}
-    .btn.active{background:rgba(166,137,75,.18);border-color:rgba(166,137,75,.65);box-shadow:0 0 12px rgba(166,137,75,.12)}
-    .toggle{display:flex;align-items:center;gap:10px}
-    .toggle input{accent-color:#A6894B;width:16px;height:16px}
-    .bottom{grid-column:1/4;display:flex;align-items:center;gap:12px;padding:12px 16px}
-    .input-wrap{flex:1;display:flex;align-items:center;gap:10px;background:#0f0f13;border:1px solid rgba(166,137,75,.16);border-radius:12px;padding:10px 12px}
-    .input-wrap input{flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px}
-    .kbd{font-size:11px;color:var(--muted);border:1px solid rgba(244,241,234,.15);padding:2px 6px;border-radius:6px}
+    :root{color-scheme:dark;--bg-charcoal:#0A0A0D;--oxblood:#520D20;--burgundy:#6E142C;--crimson:#8F1D3B;--gold:#A6894B;--champagne:#B5985A;--offwhite:#F4F1EA;}
+    body{background-color:#0A0A0D;color:#F4F1EA;background-image:radial-gradient(circle at 50% 47%, rgba(82,13,32,0.14) 0%, rgba(10,10,13,0.96) 54%, #060608 100%);}
+    .tabular{font-variant-numeric:tabular-nums}
+    .floating-dock{background:rgba(16,16,20,0.78);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(244,241,234,0.07);box-shadow:inset 0 1px 0 0 rgba(244,241,234,0.04),0 20px 50px -15px rgba(0,0,0,0.95)}
+    .state-pill{color:rgba(244,241,234,0.52);border:1px solid transparent;transition:all 180ms cubic-bezier(0.22,1,0.36,1)}
+    .state-pill:hover{color:#F4F1EA;background:rgba(244,241,234,0.04)}
+    .state-pill.active{color:#F4F1EA;background:linear-gradient(180deg,rgba(110,20,44,0.42) 0%,rgba(82,13,32,0.52) 100%);border-color:rgba(166,137,75,0.38);box-shadow:0 0 18px rgba(110,20,44,0.28)}
+    .hud-panel{background:rgba(16,16,20,0.82);backdrop-filter:blur(16px);border:1px solid rgba(244,241,234,0.08);box-shadow:0 20px 50px -15px rgba(0,0,0,.9)}
+    .hud-btn{padding:.45rem .7rem;border:1px solid rgba(166,137,75,.28);background:rgba(166,137,75,.06);color:#d8c9a0;font:500 10px "JetBrains Mono",monospace;letter-spacing:.12em;border-radius:999px}
+    .hud-btn:hover{background:rgba(166,137,75,.12);color:#F4F1EA}
+    .hud-btn.active{background:rgba(110,20,44,.35);border-color:rgba(166,137,75,.4);color:#F4F1EA}
+    .hud-input{width:100%;background:rgba(10,10,13,.7);border:1px solid rgba(244,241,234,.08);color:#F4F1EA;padding:.7rem .9rem;border-radius:.75rem;outline:none}
+    .hud-input:focus{border-color:rgba(166,137,75,.35);box-shadow:0 0 0 1px rgba(166,137,75,.15)}
+    .small{font-size:11px;color:rgba(244,241,234,.55)}
+    .drawer{position:fixed;top:72px;right:16px;width:min(560px,calc(100vw - 32px));max-height:72vh;overflow:auto;display:none;z-index:50}
+    .drawer.show{display:block}
+    .row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+    .row label{font-size:11px;color:#d8c9a0;min-width:90px;font-family:"JetBrains Mono",monospace}
+    .device-select,input[type=range]{flex:1}
+    .device-select{background:#0f0f14;color:#f3eee6;border:1px solid rgba(244,241,234,.1);padding:6px 8px;font-size:11px;font-family:"JetBrains Mono",monospace;border-radius:8px}
+    input[type=range]{accent-color:#8F1D3B}
+    .statbar{height:8px;background:#1b1416;border:1px solid #332126;position:relative;overflow:hidden;border-radius:999px}
+    .statbar>span{display:block;height:100%;background:linear-gradient(90deg,#6E142C,#A6894B);width:0%}
+    .log{max-height:180px;overflow:auto;font-family:"JetBrains Mono",monospace;font-size:11px;line-height:1.45;color:#ddd4c4;white-space:pre-wrap}
+    .artifact{border-top:1px solid rgba(244,241,234,.08);padding-top:8px;margin-top:8px}
+    .artifact pre{white-space:pre-wrap;margin:6px 0 0 0;color:#ddd4c4;font-size:11px;max-height:140px;overflow:auto}
+    .timer{display:inline-flex;gap:8px;align-items:center;border:1px solid rgba(244,241,234,.1);padding:6px 8px;margin:4px 6px 0 0;font-size:11px;color:#eadfca;border-radius:999px}
     .hidden{display:none !important}
-    .log{font-size:12px;color:#d8d0c2;line-height:1.5;max-height:240px;overflow:auto;white-space:pre-wrap}
-    .statbar{height:8px;background:#1a1a1f;border-radius:999px;overflow:hidden;border:1px solid rgba(255,255,255,.04);margin-top:6px}
-    .statbar > span{display:block;height:100%;background:linear-gradient(90deg,var(--red),var(--gold2));width:0%}
-    .source a{color:#e7d7b3;text-decoration:none}
-    .source a:hover{text-decoration:underline}
-    .confirm{border-color:rgba(166,137,75,.45);box-shadow:0 0 0 1px rgba(166,137,75,.15), 0 0 30px rgba(143,29,59,.15)}
-    .confirm .actions{display:flex;gap:8px;margin-top:10px}
-    .timer{display:inline-flex;gap:8px;align-items:center;padding:6px 10px;border-radius:999px;background:rgba(166,137,75,.1);border:1px solid rgba(166,137,75,.25);font-size:12px;margin:4px 6px 0 0}
-    .small{font-size:11px;color:var(--muted)}
-    .top-controls{display:flex;gap:8px;align-items:center}
-    .pill{padding:6px 10px;border-radius:999px;font-size:10px;letter-spacing:.12em;border:1px solid rgba(166,137,75,.25);color:var(--muted);background:rgba(0,0,0,.2)}
-    .pill.on{color:#f3e7c7;border-color:rgba(166,137,75,.55);background:rgba(166,137,75,.10);box-shadow:0 0 10px rgba(166,137,75,.08)}
-    .visual-toggle{display:flex;gap:6px;align-items:center}
-    .visual-toggle .btn{padding:6px 10px;font-size:11px}
-    .chrono-indicator{position:absolute;bottom:18px;left:18px;font-size:10px;letter-spacing:.16em;color:rgba(166,137,75,.55);display:flex;align-items:center;gap:8px}
-    .chrono-dot{width:7px;height:7px;border-radius:50%;background:#3a2a1a;box-shadow:none;transition:all .05s}
-    .chrono-dot.tick{background:#d8c08a;box-shadow:0 0 10px rgba(214,176,106,.8)}
-
-    .voicepill.offline{color:#ffcf7a;border-color:rgba(255,180,80,.35);background:rgba(50,25,10,.35)}
-    .telemetry-drawer{position:fixed;top:76px;right:18px;width:min(560px,calc(100vw - 36px));max-height:72vh;overflow:auto;background:rgba(10,10,14,.94);border:1px solid rgba(166,137,75,.18);box-shadow:0 10px 28px rgba(0,0,0,.45);padding:12px;z-index:40;display:none}
-    .telemetry-drawer.show{display:block}
-    .telemetry-row{border-top:1px solid #1d1a1d;padding:8px 0}
-    .telemetry-row:first-child{border-top:none}
-    .wf{display:grid;grid-template-columns:72px 1fr 52px;gap:8px;align-items:center;margin:3px 0}
-    .wf .lbl{font-size:10px;color:var(--muted);letter-spacing:.08em}
-    .wf .bar{height:7px;background:#1a1418;border:1px solid #2d1f24;position:relative}
-    .wf .bar > span{display:block;height:100%;background:linear-gradient(90deg,var(--red),var(--gold2));width:0%}
-    .wf .val{font-size:10px;color:#cfc8bf;text-align:right;font-variant-numeric:tabular-nums}
-    .telemetry-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
-    .telemetry-summary{font-size:11px;color:var(--muted);margin-bottom:8px}
-    @media (max-width: 1100px){.app{grid-template-columns:1fr;grid-template-rows:64px minmax(320px,1fr) auto auto 86px;overflow:auto}.top{grid-column:1}.left{grid-row:4}.right{grid-row:3}.bottom{grid-column:1}.center{min-height:52vh}}
   </style>
 </head>
-<body>
-  <div class="app">
-    <div class="top panel">
-      <div class="brand"><span class="dot" id="stateDot"></span>ULTRON <span class="sub">DESKTOP ASSISTANT</span></div>
-      <div class="top-controls">
-        <div class="visual-toggle">
-          <span class="small">VISUAL</span>
-          <button class="btn" id="modeOrb">ORB</button>
-          <button class="btn" id="modeEyes">EYES</button>
-        </div>
-        <div class="sub" id="clock"></div>
-        <div class="voicepill" id="connPill" title="Connectivity mode">ONLINE</div>
-        <div class="voicepill" id="mcpPill" title="MCP server health">MCP: --</div>
-        <div class="voicepill" id="voicePill" title="Voiceprint lock status">VOICE LOCK: OFF</div>
-        <button class="btn" id="privacyBtn" title="Toggle privacy mode">PRIVACY: OFF</button>
-        <button class="btn" id="dndBtn" title="Toggle Focus Shield / Do Not Disturb">DND: OFF</button>
-        <button class="btn" id="telemetryBtn" title="Toggle telemetry drawer">[T] TELEMETRY</button>
-        <div class="statepill" id="statePill">IDLE</div>
+<body class="min-h-screen w-screen overflow-x-hidden overflow-y-auto flex flex-col items-center justify-between py-6 px-4 select-none font-sans antialiased">
+  <header class="w-full max-w-6xl flex items-center justify-between gap-4 font-mono text-[10.5px] tracking-[0.18em] text-[#F4F1EA]/55 uppercase">
+    <div class="flex items-center gap-3">
+      <span id="stateDot" class="w-1.5 h-1.5 rounded-full bg-[#8F1D3B]"></span>
+      <span>ULTRON</span>
+      <span id="clock" class="text-[#F4F1EA]/35"></span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="callPill" class="hidden items-center gap-2 border border-[#D4A33A]/40 text-[#F4F1EA] px-2 py-1 rounded" style="font-size:10px;letter-spacing:.08em"><span style="width:6px;height:6px;border-radius:999px;background:#D4A33A;display:inline-block"></span><span id="callPillText">CALL ACTIVE</span><button id="hangupBtn" class="hud-btn" style="padding:2px 6px">HANG UP</button></span>
+      <span id="topModeReadout" class="text-[#B5985A]">IDLE</span>
+      <button id="settingsBtn" class="hud-btn">SETTINGS</button>
+      <button id="closeBtn" class="hud-btn" title="Close ULTRON">✕</button>
+    </div>
+    <!-- hidden functional elements kept for wiring -->
+    <div style="display:none">
+      <span id="connPill"></span><span id="mcpPill"></span><span id="voicePill"></span><span id="micPill"></span>
+      <button id="privacyBtn"></button><button id="dndBtn"></button><button id="telemetryBtn"></button>
+      <span id="topDbReadout"></span>
+    </div>
+  </header>
+
+  <main class="flex-1 flex flex-col items-center justify-center w-full my-auto">
+    <div id="orbWrapper" class="relative w-[320px] h-[320px] sm:w-[420px] sm:h-[420px] md:w-[460px] md:h-[460px] flex items-center justify-center cursor-pointer group" title="Click orb to toggle Listening · Hold Spacebar for push-to-talk">
+      <canvas id="jarvisOrbCanvas" class="w-full h-full block"></canvas>
+      <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span id="orbCoreStateText" class="font-mono text-[11px] font-semibold tracking-[0.28em] text-[#F4F1EA]/90 uppercase transition-colors duration-200">IDLE</span>
+        <span id="orbCoreSubText" class="font-mono text-[8.5px] tracking-[0.16em] text-[#A6894B]/70 mt-1 uppercase">CLICK OR HOLD SPACE</span>
       </div>
     </div>
+    <div id="caption" class="mt-4 text-center font-mono text-[12px] tracking-[0.08em] text-[#F4F1EA]/75 min-h-[24px]">Standing by.</div>
+    <div class="mt-2 font-mono text-[9px] tracking-[0.14em] text-[#F4F1EA]/35 uppercase"><span id="chronoLabel">CHRONO OFF</span> <span id="chronoDot" style="display:inline-block;width:6px;height:6px;border-radius:999px;background:#3a2328;margin-left:6px;vertical-align:middle"></span></div>
+  </main>
 
-    <div class="left panel">
-      <div class="section-title">System / Artifacts</div>
-      <div id="statsCard" class="card">
-        <h4>System Telemetry</h4>
-        <div class="small">Waiting for stats...</div>
-        <div class="meta">CPU</div><div class="statbar"><span id="cpuBar"></span></div>
-        <div class="meta" style="margin-top:8px">RAM</div><div class="statbar"><span id="ramBar"></span></div>
-        <div class="meta" style="margin-top:8px">DISK</div><div class="statbar"><span id="diskBar"></span></div>
-        <div id="statsText" class="small" style="margin-top:10px"></div>
+  <footer class="w-full max-w-5xl flex flex-col items-center gap-3 z-10">
+    <div class="floating-dock rounded-full px-2.5 py-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+      <div class="flex items-center gap-1 bg-[#0A0A0D]/70 rounded-full p-1 border border-[#F4F1EA]/[0.05]" role="group" aria-label="Orb State">
+        <button type="button" data-state="IDLE" id="pillIdle" class="state-pill active px-3 py-1 rounded-full font-mono text-[10px] font-medium tracking-[0.14em]">IDLE</button>
+        <button type="button" data-state="LISTENING" id="pillListening" class="state-pill px-3 py-1 rounded-full font-mono text-[10px] font-medium tracking-[0.14em]">LISTENING</button>
+        <button type="button" data-state="THINKING" id="pillThinking" class="state-pill px-3 py-1 rounded-full font-mono text-[10px] font-medium tracking-[0.14em]">THINKING</button>
+        <button type="button" data-state="SPEAKING" id="pillSpeaking" class="state-pill px-3 py-1 rounded-full font-mono text-[10px] font-medium tracking-[0.14em]">SPEAKING</button>
       </div>
-      <div class="section-title">Timers</div>
-      <div id="timers" class="card"><div class="small">No active timers.</div></div>
-      <div class="section-title">Missions</div>
-      <div id="missions" class="card"><div class="small">No missions.</div></div>
-      <div class="section-title">Event Log</div>
-      <div class="card"><div id="log" class="log"></div></div>
+      <span class="hidden sm:inline-block w-[1px] h-5 bg-[#F4F1EA]/[0.08]"></span>
+      <button id="audioSourceBtn" type="button" class="px-3 py-1.5 rounded-full border border-[#A6894B]/30 bg-[#A6894B]/[0.07] hover:bg-[#A6894B]/[0.14] font-mono text-[10px] font-medium tracking-[0.12em] text-[#B5985A] transition-all flex items-center gap-2" title="Switch between Simulated Vocal Cadence and Live Web Audio Microphone">
+        <span id="audioSourceDot" class="w-1.5 h-1.5 rounded-full bg-[#A6894B]"></span>
+        <span id="audioSourceText">SIM VOICE</span>
+      </button>
+      <div class="px-2.5 py-1 rounded-full bg-[#0A0A0D]/70 border border-[#F4F1EA]/[0.05] font-mono tabular text-[10px] text-[#F4F1EA]/55 min-w-[68px] text-center"><span id="dockDbReadout">-60.0 dB</span></div>
+      <div class="hidden" id="statePill">IDLE</div>
     </div>
 
-    <div class="center panel">
-      <div class="hint">Press <span class="kbd">/</span> for text input</div>
-      <div class="orb-wrap"><canvas id="orb" width="1200" height="1200"></canvas></div>
-      <div class="caption" id="caption">Standing by.<span class="cursor"></span></div>
-      <div class="chrono-indicator"><span class="chrono-dot" id="chronoDot"></span><span id="chronoLabel">CHRONO OFF</span></div>
+
+    <!-- Hidden stubs to keep backend wiring stable; logging goes to console/terminal -->
+    <div style="display:none">
+      <input id="textInput" />
+      <button id="sendBtn"></button>
+      <button id="hideInputBtn"></button>
+      <div id="responseLine"></div>
+      <div id="cpuVal"></div><div id="ramVal"></div><div id="diskVal"></div>
+      <div id="cpuBar"></div><div id="ramBar"></div><div id="diskBar"></div>
+      <div id="statsText"></div>
+      <div id="confirmCard"></div><div id="confirmMeta"></div><div id="confirmHint"></div><pre id="confirmPreview"></pre><button id="allowBtn"></button><button id="denyBtn"></button><div id="noConfirm"></div>
+      <div id="timers"></div><div id="log"></div><div id="missions"></div><div id="artifacts"></div>
     </div>
+    <div class="font-mono text-[9.5px] tracking-[0.14em] text-[#F4F1EA]/30 uppercase">Click Orb to Toggle · Hold <span class="text-[#A6894B]/70">Space</span> Push-to-Talk · <span class="text-[#A6894B]/70">Ctrl+Shift+Space</span> Global PTT</div>
+  </footer>
 
-    <div class="right panel">
-      <div class="section-title">Safety / Confirmation</div>
-      <div id="confirmCard" class="card confirm hidden">
-        <h4>Confirmation Required</h4>
-        <div class="meta" id="confirmMeta"></div>
-        <pre id="confirmPreview"></pre>
-        <div class="actions">
-          <button class="btn" id="allowBtn">Allow</button>
-          <button class="btn ghost" id="denyBtn">Deny</button>
-        </div>
-      </div>
-      <div id="noConfirm" class="card"><div class="small">No pending confirmations.</div></div>
-
-      <div class="section-title">Artifact Drawer</div>
-      <div id="artifacts"></div>
-
-      <div class="section-title">Audio Controls</div>
-      <div class="card">
-        <div class="row"><label>SFX VOL</label><input id="sfxVol" type="range" min="0" max="100" value="35"><span id="sfxVal" class="small">35%</span></div>
-        <div class="row"><label>VOICE VOL</label><input id="voiceVol" type="range" min="0" max="100" value="85"><span id="voiceVal" class="small">85%</span></div>
-        <div class="row toggle"><label>ULTRON FX</label><input id="fxToggle" type="checkbox"><span id="fxVal" class="small">OFF</span></div>
-        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-          <button class="btn pill" id="pkToggle">PK PENDANT</button>
-          <button class="btn pill" id="chronoToggle">CHRONO TICK</button>
-        </div>
-        <div class="small" style="margin-top:8px">Ambient audio unlocks on first click/keypress.</div>
-      </div>
-    </div>
-
-    <div class="bottom panel">
-      <div class="small">TEXT FALLBACK</div>
-      <div class="input-wrap" id="inputWrap">
-        <span class="kbd">/</span>
-        <input id="textInput" placeholder="Type a command for ULTRON..." autocomplete="off" />
-      </div>
-      <button class="btn gold" id="sendBtn">Send</button>
-      <button class="btn ghost" id="hideInputBtn">Hide</button>
-    </div>
+  <!-- Compatibility controls (functional) -->
+  <div style="position:fixed;left:16px;top:72px;z-index:40;display:flex;gap:8px;flex-wrap:wrap">
+    <button id="modeOrb" class="hud-btn">ORB</button>
+    <button id="modeEyes" class="hud-btn">EYES</button>
+    <button id="pkToggle" class="hud-btn">PK PENDANT</button>
+    <button id="chronoToggle" class="hud-btn">CHRONO TICK</button>
   </div>
 
-  <div class="telemetry-drawer" id="telemetryDrawer">
-    <div class="telemetry-head">
-      <div class="section-title" style="margin:0">Telemetry / Latency Waterfall</div>
-      <button class="btn" id="telemetryCloseBtn">Close</button>
+  <div class="drawer hud-panel rounded-2xl p-4" id="telemetryDrawer">
+    <div class="flex items-center justify-between mb-2"><div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A]">TELEMETRY / LATENCY WATERFALL</div><button class="hud-btn" id="telemetryCloseBtn">CLOSE</button></div>
+    <div class="small" id="telemetrySummary">No telemetry yet.</div>
+    <div id="telemetryList" class="mt-2"></div>
+  </div>
+
+  <div class="drawer hud-panel rounded-2xl p-4" id="settingsDrawer">
+    <div class="flex items-center justify-between mb-2"><div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A]">[S] SETTINGS (LIVE)</div><button class="hud-btn" id="settingsCloseBtn">CLOSE</button></div>
+    <div class="small mb-3">Runtime-only preferences. Saved to <span style="color:#B5985A">data/user_prefs.json</span> (never .env).</div>
+    <div class="mb-3">
+      <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">AUDIO / VOICE</div>
+      <div class="row"><label>SFX VOL</label><input id="sfxVol" type="range" min="0" max="100" value="35"><span id="sfxVal" class="small">35%</span></div>
+      <div class="row"><label>VOICE VOL</label><input id="voiceVol" type="range" min="0" max="100" value="85"><span id="voiceVal" class="small">85%</span></div>
+      <div class="row"><label>ULTRON FX</label><input id="fxToggle" type="checkbox"><span id="fxVal" class="small">OFF</span></div>
+      <div class="row"><label>FX DEPTH</label><input id="setFxDepth" type="range" min="0" max="100" value="35"><span id="setFxDepthVal" class="small">35%</span></div>
+      <div class="row"><label>TTS VOICE</label><select id="setTtsVoice" class="device-select">
+<option value="en-US-ChristopherNeural">en-US-ChristopherNeural (Deep)</option>
+<option value="en-US-EricNeural">en-US-EricNeural (Ultron-like)</option>
+<option value="en-US-RogerNeural">en-US-RogerNeural (Deep)</option>
+<option value="en-GB-RyanNeural">en-GB-RyanNeural</option>
+<option value="en-US-GuyNeural">en-US-GuyNeural</option>
+<option value="en-US-AndrewNeural">en-US-AndrewNeural</option>
+<option value="en-US-AriaNeural">en-US-AriaNeural</option>
+</select></div>
+      <div class="row"><label>SPEECH RATE</label><input id="setSpeechRate" type="range" min="-30" max="30" value="0"><span id="setSpeechRateVal" class="small">0%</span></div>
+      <div class="row"><label>LISTEN WINDOW</label><input id="setListenWindow" type="range" min="15" max="120" value="60"><span id="setListenWindowVal" class="small">60s</span></div>
+      <div class="row"><label>MIC INPUT</label><select id="micSelect" class="device-select"><option value="">Auto (system default)</option></select></div>
+      <div class="row"><label>SPEAKER</label><select id="speakerSelect" class="device-select"><option value="">Auto (system default)</option></select></div>
+      <div id="deviceNote" class="small">Changes apply to next listen/playback.</div>
     </div>
-    <div class="telemetry-summary" id="telemetrySummary">No telemetry yet.</div>
-    <div id="telemetryList"></div>
+    <div class="mb-3">
+      <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">SECURITY / FOCUS</div>
+      <div class="row"><label>VOICEPRINT</label><select id="setVoiceprintMode" class="device-select"><option value="off">off</option><option value="confirm_only">confirm_only</option><option value="strict">strict</option></select></div>
+      <div class="row"><label>PRIVACY</label><input id="setPrivacy" type="checkbox"><span id="setPrivacyVal" class="small">OFF</span></div>
+      <div class="row"><label>FOCUS SHIELD</label><input id="setFocusShield" type="checkbox"><span id="setFocusShieldVal" class="small">ON</span></div>
+      <div class="row"><label>DAILY BRIEF</label><input id="setDailyBriefing" type="checkbox"><span id="setDailyBriefingVal" class="small">ON</span></div>
+    </div>
+    <div class="mb-3">
+      <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">COMMS / CALL</div>
+      <div class="row"><label>CALL VERIFY</label><input id="setCallVerify" type="checkbox"><span id="setCallVerifyVal" class="small">OFF</span></div>
+      <div class="row"><label>VERIFY DELAY</label><input id="setCallDelay" type="range" min="10" max="90" value="25"><span id="setCallDelayVal" class="small">25s</span></div>
+      <div class="row"><label>CALL MODE</label><select id="setCallAnswerMode" class="device-select"><option value="screen">screen</option><option value="assistant">assistant</option><option value="voicemail_only">voicemail_only</option></select></div>
+    </div>
+    <div>
+      <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">HUD BEHAVIOR</div>
+      <div class="row"><label>VISUAL MODE</label><select id="setVisualMode" class="device-select"><option value="wake">wake (Orb idle → Eyes on wake)</option><option value="orb">orb</option><option value="eyes">eyes</option></select></div>
+      <div class="row"><label>AUTO-TUCK</label><input id="setAutoTuck" type="checkbox"><span id="setAutoTuckVal" class="small">OFF</span></div>
+    </div>
+    <div id="setFxEnabled" style="display:none"></div>
   </div>
 
 <script>
 (() => {
+  // ---------- Orb renderer (from provided design, adapted) ----------
+  class VocalAcousticEngine {
+    constructor() { this.sourceMode='SIM'; this.audioCtx=null; this.analyser=null; this.mediaStream=null; this.micReady=false; this.fftBytes=new Uint8Array(128); this.timeBytes=new Uint8Array(256); this.spectrum64=new Float32Array(64); this.rms=0; this.dbfs=-60.0; this.clock=0; }
+    async enableLiveMic(onStatusChange){ try{ if(!navigator.mediaDevices?.getUserMedia) throw new Error('no'); if(!this.audioCtx){ const Ctx=window.AudioContext||window.webkitAudioContext; this.audioCtx=new Ctx(); } if(this.audioCtx.state==='suspended') await this.audioCtx.resume(); if(!this.mediaStream){ this.mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); const micNode=this.audioCtx.createMediaStreamSource(this.mediaStream); this.analyser=this.audioCtx.createAnalyser(); this.analyser.fftSize=256; this.analyser.smoothingTimeConstant=0.72; micNode.connect(this.analyser);} this.micReady=true; this.sourceMode='LIVE'; onStatusChange?.('LIVE',false); return true; } catch(e){ this.micReady=false; this.sourceMode='SIM'; onStatusChange?.('SIM',true); return false; } }
+    useSimVoice(onStatusChange){ this.sourceMode='SIM'; onStatusChange?.('SIM',false); }
+    update(orbState, dt){ this.clock+=dt; if(this.sourceMode==='LIVE'&&this.micReady&&this.analyser){ this.analyser.getByteFrequencyData(this.fftBytes); this.analyser.getByteTimeDomainData(this.timeBytes); let sumSq=0; for(let i=0;i<this.timeBytes.length;i++){ const v=(this.timeBytes[i]-128)/128; sumSq+=v*v; } const rawRms=Math.sqrt(sumSq/this.timeBytes.length); this.rms+=(rawRms-this.rms)*0.35; this.dbfs=this.rms>0.0005?Math.max(-60,Math.min(0,20*Math.log10(this.rms))):-60; for(let i=0;i<64;i++){ const target=this.fftBytes[i]/255; this.spectrum64[i]+=(target-this.spectrum64[i])*0.38; } return {spectrum:this.spectrum64,rms:this.rms,dbfs:this.dbfs}; }
+      const t=this.clock; let energyAccum=0;
+      if(orbState==='LISTENING'){ const phraseBreath=Math.sin(t*1.1)*0.5+0.5; const microPause=phraseBreath>0.18?1.0:0.08; const syllable=Math.pow(Math.abs(Math.sin(t*7.6+Math.sin(t*2.1)*1.3)),1.55)*microPause; const f0=9+Math.sin(t*3.2)*3.5; for(let i=0;i<64;i++){ const formant1=Math.exp(-Math.pow((i-f0)/5.2,2))*0.94; const formant2=Math.exp(-Math.pow((i-f0*2.25)/8.5,2))*0.72; const formant3=Math.exp(-Math.pow((i-38)/12.0,2))*0.38; const harmonicRipple=0.8+0.2*Math.sin(i*0.65+t*18.0); const target=Math.min(1,(formant1+formant2+formant3)*syllable*harmonicRipple+0.025); this.spectrum64[i]+=(target-this.spectrum64[i])*0.34; energyAccum+=this.spectrum64[i]*this.spectrum64[i]; } }
+      else if(orbState==='SPEAKING'){ const cadence=Math.pow(Math.abs(Math.sin(t*6.2)),1.25)*(0.58+0.42*Math.cos(t*1.85)); for(let i=0;i<64;i++){ const fundamental=Math.exp(-Math.pow((i-7.5)/4.8,2))*0.96; const chestWarmth=Math.exp(-Math.pow((i-19)/8.0,2))*0.66; const presence=Math.exp(-Math.pow((i-34)/11.0,2))*0.34; const target=Math.min(1,(fundamental+chestWarmth+presence)*cadence+0.02); this.spectrum64[i]+=(target-this.spectrum64[i])*0.32; energyAccum+=this.spectrum64[i]*this.spectrum64[i]; } }
+      else if(orbState==='THINKING'){ const cursor=(t*28)%64; for(let i=0;i<64;i++){ const dist=Math.min(Math.abs(i-cursor),64-Math.abs(i-cursor)); const target=Math.exp(-Math.pow(dist/5.5,2))*0.42+0.03; this.spectrum64[i]+=(target-this.spectrum64[i])*0.24; energyAccum+=this.spectrum64[i]*this.spectrum64[i]; } }
+      else { for(let i=0;i<64;i++){ const target=0.02+0.018*Math.sin(t*1.4+i*0.18); this.spectrum64[i]+=(target-this.spectrum64[i])*0.16; energyAccum+=this.spectrum64[i]*this.spectrum64[i]; } }
+      const rawRms=Math.sqrt(energyAccum/64); this.rms+=(rawRms-this.rms)*0.3; this.dbfs=this.rms>0.002?Math.max(-60,Math.min(-2,20*Math.log10(this.rms*1.7))):-60; return {spectrum:this.spectrum64,rms:this.rms,dbfs:this.dbfs}; }
+  }
+
+  class JarvisAcousticOrb {
+    constructor(canvas){ this.canvas=canvas; this.ctx=canvas.getContext('2d'); this.state='IDLE'; this.filamentPos=new Float32Array(128); this.filamentVel=new Float32Array(128); this.phase=0; this.gimbalAngleA=0; this.gimbalAngleB=0; this.gimbalRadiusMult=1.38; this.gimbalSpeedA=0.22; this.gimbalSpeedB=-0.16; this.thinkingBlend=0; this.speakingPulse=0; this.resize(); }
+    setState(nextState){ this.state=nextState; }
+    resize(){ const parent=this.canvas.parentElement; if(!parent) return; const dpr=Math.max(2, window.devicePixelRatio||1); const w=parent.clientWidth, h=parent.clientHeight; this.canvas.width=Math.max(1,Math.floor(w*dpr)); this.canvas.height=Math.max(1,Math.floor(h*dpr)); this.ctx.setTransform(dpr,0,0,dpr,0,0); this.width=w; this.height=h; }
+    render(spectrum64,rms,dt){ const ctx=this.ctx,w=this.width,h=this.height,cx=w*0.5,cy=h*0.5,baseR=Math.min(w,h)*0.305; ctx.clearRect(0,0,w,h);
+      const targetGimbalR=this.state==='LISTENING'?1.43:this.state==='THINKING'?1.35:this.state==='SPEAKING'?1.41:1.38;
+      const targetSpeedA=this.state==='THINKING'?1.15:this.state==='LISTENING'?0.55:this.state==='SPEAKING'?0.42:0.16;
+      const targetSpeedB=this.state==='THINKING'?-0.95:this.state==='LISTENING'?-0.45:this.state==='SPEAKING'?-0.34:-0.12;
+      const lerpRate=Math.min(1,dt*6.5); this.gimbalRadiusMult+=(targetGimbalR-this.gimbalRadiusMult)*lerpRate; this.gimbalSpeedA+=(targetSpeedA-this.gimbalSpeedA)*lerpRate; this.gimbalSpeedB+=(targetSpeedB-this.gimbalSpeedB)*lerpRate; this.phase+=dt*(this.state==='IDLE'?1.0:2.6); this.gimbalAngleA+=dt*this.gimbalSpeedA; this.gimbalAngleB+=dt*this.gimbalSpeedB;
+      const auraRadius=baseR*(1.52+rms*0.28); const auraAlpha=this.state==='LISTENING'?0.28+rms*0.34:this.state==='SPEAKING'?0.26+rms*0.3:this.state==='THINKING'?0.24:0.16+Math.sin(this.phase*0.9)*0.03; const auraGrad=ctx.createRadialGradient(cx,cy,baseR*0.15,cx,cy,auraRadius); auraGrad.addColorStop(0,`rgba(110,20,44,${auraAlpha.toFixed(3)})`); auraGrad.addColorStop(0.55,`rgba(82,13,32,${(auraAlpha*0.55).toFixed(3)})`); auraGrad.addColorStop(0.82,'rgba(166,137,75,0.025)'); auraGrad.addColorStop(1,'rgba(10,10,13,0)'); ctx.fillStyle=auraGrad; ctx.beginPath(); ctx.arc(cx,cy,auraRadius,0,Math.PI*2); ctx.fill();
+      const vernierR=baseR*1.48; ctx.beginPath(); ctx.arc(cx,cy,vernierR,0,Math.PI*2); ctx.strokeStyle='rgba(244,241,234,0.055)'; ctx.lineWidth=0.85; ctx.stroke(); const totalTicks=72; const cardinalLabels={0:'000',18:'090',36:'180',54:'270'}; ctx.font='500 8.5px "JetBrains Mono", monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      for(let i=0;i<totalTicks;i++){ const angle=(i/totalTicks)*Math.PI*2-Math.PI/2; const isCardinal=i%18===0; const isMajor=i%6===0; const tickLen=isCardinal?9:isMajor?5.5:2.8; const rInner=vernierR-tickLen; const cosA=Math.cos(angle), sinA=Math.sin(angle); ctx.beginPath(); ctx.moveTo(cx+cosA*rInner,cy+sinA*rInner); ctx.lineTo(cx+cosA*vernierR,cy+sinA*vernierR); if(isCardinal){ctx.strokeStyle='rgba(166,137,75,0.42)';ctx.lineWidth=1.25;} else if(isMajor){ctx.strokeStyle='rgba(244,241,234,0.18)';ctx.lineWidth=0.85;} else {ctx.strokeStyle='rgba(244,241,234,0.065)';ctx.lineWidth=0.7;} ctx.stroke(); if(isCardinal){ const labelR=vernierR+13; ctx.fillStyle='rgba(166,137,75,0.28)'; ctx.fillText(cardinalLabels[i], cx+cosA*labelR, cy+sinA*labelR);} }
+      const gimbalOuterR=baseR*this.gimbalRadiusMult, gimbalInnerR=baseR*(this.gimbalRadiusMult-0.055);
+      for(let s=0;s<4;s++){ const start=this.gimbalAngleA+s*(Math.PI/2)+0.16; const end=start+Math.PI*0.31; ctx.beginPath(); ctx.arc(cx,cy,gimbalOuterR,start,end); ctx.strokeStyle=s%2===0?'rgba(166,137,75,0.32)':'rgba(143,29,59,0.65)'; ctx.lineWidth=1.25; ctx.stroke(); if(s%2===0){ ctx.fillStyle='rgba(181,152,90,0.55)'; ctx.beginPath(); ctx.arc(cx+Math.cos(end)*gimbalOuterR, cy+Math.sin(end)*gimbalOuterR, 1.5, 0, Math.PI*2); ctx.fill(); } }
+      for(let s=0;s<6;s++){ const start=this.gimbalAngleB+s*(Math.PI/3)+0.12; const end=start+Math.PI*0.18; ctx.beginPath(); ctx.arc(cx,cy,gimbalInnerR,start,end); ctx.strokeStyle=s%3===0?'rgba(166,137,75,0.22)':'rgba(110,20,44,0.72)'; ctx.lineWidth=1.05; ctx.stroke(); }
+      const filamentCount=128, coronaBaseR=baseR*(1.0+rms*0.05), stiffness=190, damping=16;
+      for(let i=0;i<filamentCount;i++){ const binIdx=i<64?i:127-i; const targetAmp=spectrum64[binIdx]||0; const force=(targetAmp-this.filamentPos[i])*stiffness; this.filamentVel[i]=(this.filamentVel[i]+force*dt)*Math.exp(-damping*dt); this.filamentPos[i]=Math.max(0,this.filamentPos[i]+this.filamentVel[i]*dt); const amp=this.filamentPos[i]; const angle=(i/filamentCount)*Math.PI*2-Math.PI/2; const cosA=Math.cos(angle), sinA=Math.sin(angle); const outScale=this.state==='LISTENING'?36:this.state==='SPEAKING'?30:this.state==='THINKING'?18:11; const inScale=this.state==='LISTENING'?14:this.state==='SPEAKING'?12:6; const rStart=coronaBaseR-(2+amp*inScale); const rEnd=coronaBaseR+(2.5+amp*outScale); const x1=cx+cosA*rStart,y1=cy+sinA*rStart,x2=cx+cosA*rEnd,y2=cy+sinA*rEnd; const grad=ctx.createLinearGradient(x1,y1,x2,y2); grad.addColorStop(0,'rgba(82,13,32,0.72)'); grad.addColorStop(0.62,'#8F1D3B'); grad.addColorStop(1, amp>0.36?'rgba(181,152,90,0.72)':'rgba(110,20,44,0.9)'); ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.strokeStyle=grad; ctx.lineWidth=amp>0.42?2.0:1.45; ctx.lineCap='round'; ctx.stroke(); }
+      const coreR=baseR*0.74, samples=200;
+      ctx.beginPath(); for(let s=0;s<=samples;s++){ const theta=(s/samples)*Math.PI*2; const calmWave=Math.sin(theta*4+this.phase*1.1)*1.8; const vocalSpikes=(Math.sin(theta*6+this.phase*2.8)*0.6+Math.cos(theta*11-this.phase*2.1)*0.4)*(3.0+rms*22.0); const rosette=Math.cos(theta*8+this.phase*2.2)*5.5+Math.sin(theta*4-this.phase*1.5)*2.5; const activeDisplacement=this.state==='IDLE'?calmWave:this.state==='THINKING'?rosette:vocalSpikes; const r=coreR+activeDisplacement; const x=cx+Math.cos(theta)*r,y=cy+Math.sin(theta)*r; if(s===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);} ctx.closePath(); ctx.strokeStyle='rgba(143,29,59,0.92)'; ctx.lineWidth=1.75; ctx.stroke();
+      ctx.beginPath(); for(let s=0;s<=samples;s++){ const theta=(s/samples)*Math.PI*2; const calmWave2=Math.cos(theta*3-this.phase*0.95)*1.5; const vocalSpikes2=(Math.cos(theta*5-this.phase*2.4)*0.65+Math.sin(theta*9+this.phase*1.9)*0.35)*(2.5+rms*18.0); const rosette2=Math.sin(theta*8-this.phase*2.2)*5.0; const activeDisplacement2=this.state==='IDLE'?calmWave2:this.state==='THINKING'?rosette2:vocalSpikes2; const r=coreR*0.94+activeDisplacement2; const x=cx+Math.cos(theta)*r,y=cy+Math.sin(theta)*r; if(s===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);} ctx.closePath(); ctx.strokeStyle='rgba(166,137,75,0.42)'; ctx.lineWidth=1.05; ctx.stroke();
+      if(this.state==='SPEAKING'){ this.speakingPulse=(this.speakingPulse+dt*0.75)%1; const pulseR=coreR*(0.72+this.speakingPulse*0.45); ctx.beginPath(); ctx.arc(cx,cy,pulseR,0,Math.PI*2); ctx.strokeStyle=`rgba(166,137,75,${(1-this.speakingPulse)*0.32})`; ctx.lineWidth=1.0; ctx.stroke(); }
+      const lensR=baseR*0.54; const lensGrad=ctx.createRadialGradient(cx-lensR*0.25,cy-lensR*0.25,lensR*0.05,cx,cy,lensR); lensGrad.addColorStop(0,'#141217'); lensGrad.addColorStop(0.75,'#0B0B0E'); lensGrad.addColorStop(1,'#08080A'); ctx.fillStyle=lensGrad; ctx.beginPath(); ctx.arc(cx,cy,lensR,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx,cy,lensR,0,Math.PI*2); ctx.strokeStyle=this.state==='LISTENING'?'rgba(166,137,75,0.34)':'rgba(244,241,234,0.09)'; ctx.lineWidth=1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx,cy,lensR-1.5,-Math.PI*0.82,-Math.PI*0.28); ctx.strokeStyle='rgba(244,241,234,0.12)'; ctx.lineWidth=0.85; ctx.stroke();
+      const dotY=cy-22; const dotAlpha=0.45+Math.min(0.55,rms*1.8); ctx.fillStyle=(this.state==='LISTENING'||this.state==='THINKING')?`rgba(181,152,90,${dotAlpha.toFixed(2)})`:`rgba(143,29,59,${dotAlpha.toFixed(2)})`; ctx.beginPath(); ctx.arc(cx,dotY,2.0+rms*1.8,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ---------- ULTRON wiring ----------
+  const canvasEl = document.getElementById('jarvisOrbCanvas');
+  const orbWrapper = document.getElementById('orbWrapper');
+  const orbCoreStateText = document.getElementById('orbCoreStateText');
+  const orbCoreSubText = document.getElementById('orbCoreSubText');
+  const topModeReadout = document.getElementById('topModeReadout');
+  const topDbReadout = document.getElementById('topDbReadout');
+  const dockDbReadout = document.getElementById('dockDbReadout');
+  const audioSourceBtn = document.getElementById('audioSourceBtn');
+  const audioSourceDot = document.getElementById('audioSourceDot');
+  const audioSourceText = document.getElementById('audioSourceText');
+  const statePills = document.querySelectorAll('.state-pill');
   const statePill = document.getElementById('statePill');
-  const voicePill = document.getElementById('voicePill');
-  const connPill = document.getElementById('connPill');
-  const mcpPill = document.getElementById('mcpPill');
-  const telemetryDrawer = document.getElementById('telemetryDrawer');
-  const telemetryList = document.getElementById('telemetryList');
-  const telemetrySummary = document.getElementById('telemetrySummary');
-  const privacyBtn = document.getElementById('privacyBtn');
-  const dndBtn = document.getElementById('dndBtn');
-  let privacyMode = false;
-  let focusShield = {active:false, manual_dnd:false};
-  const mcpStatus = {};
   const caption = document.getElementById('caption');
   const logEl = document.getElementById('log');
   const artifacts = document.getElementById('artifacts');
+  const timers = document.getElementById('timers');
   const confirmCard = document.getElementById('confirmCard');
   const noConfirm = document.getElementById('noConfirm');
   const confirmMeta = document.getElementById('confirmMeta');
   const confirmPreview = document.getElementById('confirmPreview');
+  const telemetryDrawer = document.getElementById('telemetryDrawer');
+  const telemetryList = document.getElementById('telemetryList');
+  const telemetrySummary = document.getElementById('telemetrySummary');
+  const settingsDrawer = document.getElementById('settingsDrawer');
+  const privacyBtn = document.getElementById('privacyBtn');
+  const dndBtn = document.getElementById('dndBtn');
+  const mcpPill = document.getElementById('mcpPill');
+  const connPill = document.getElementById('connPill');
+  const voicePill = document.getElementById('voicePill');
+  const micPill = document.getElementById('micPill');
+  const cpuBar = document.getElementById('cpuBar');
+  const ramBar = document.getElementById('ramBar');
+  const diskBar = document.getElementById('diskBar');
+  const statsText = document.getElementById('statsText');
+
+  const audioEngine = new VocalAcousticEngine();
+  const orb = new JarvisAcousticOrb(canvasEl);
+
+  const STATE_SUBTITLES = { IDLE:'CLICK OR HOLD SPACE', LISTENING:'CAPTURING VOICE', THINKING:'PHASE SYNTHESIS', SPEAKING:'VOCAL CADENCE', AWAITING_CONFIRMATION:'AWAITING CONFIRMATION' };
   let currentState = 'IDLE';
+  let isHoldingSpace = false;
   let pendingConfirm = null;
   let micLevel = 0.0;
-  let captionText = 'Standing by.';
-  const timers = new Map();
+  let privacyMode = false;
+  let focusShield = {active:false};
+  let mcpStatus = {};
+  let visualPref = (localStorage.getItem('ultron_visual_mode') || 'WAKE').toUpperCase();
+  if(!['WAKE','ORB','EYES'].includes(visualPref)) visualPref='WAKE';
 
-  function setCaption(text) {
-    captionText = text || '';
-    caption.innerHTML = escapeHtml(captionText) + '<span class="cursor"></span>';
-  }
-  function escapeHtml(s){return (s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
   function log(msg){
-    const t = new Date().toLocaleTimeString();
-    logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent;
+    const t=new Date().toLocaleTimeString();
+    const line = `[${t}] ${msg}`;
+    try { console.log(line); } catch(e) {}
+    if(logEl) logEl.textContent = line + "\n" + (logEl.textContent||'');
+    const rl=document.getElementById('responseLine'); if(rl) rl.textContent = `ULTRON: ${msg}`.slice(0,180);
   }
-  function setState(s){
-    currentState = s || 'IDLE';
+  function setCaption(t){ caption.textContent = t || ''; }
+  function esc(s){ return (s||'').replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+  function effectiveVisualMode(){
+    if(visualPref==='EYES') return 'EYES';
+    if(visualPref==='ORB') return 'ORB';
+    return (currentState && currentState!=='IDLE') ? 'EYES' : 'ORB';
+  }
+  function applyVisualModeUI(){
+    document.getElementById('modeOrb').classList.toggle('active', visualPref==='ORB');
+    document.getElementById('modeEyes').classList.toggle('active', visualPref==='EYES');
+    localStorage.setItem('ultron_visual_mode', visualPref);
+    const sel=document.getElementById('setVisualMode'); if(sel) sel.value = visualPref.toLowerCase();
+  }
+  document.getElementById('modeOrb').onclick = ()=>{ visualPref='ORB'; applyVisualModeUI(); };
+  document.getElementById('modeEyes').onclick = ()=>{ visualPref='EYES'; applyVisualModeUI(); };
+
+  function applyState(nextState){
+    currentState = nextState || 'IDLE';
+    const orbState = (currentState === 'AWAITING_CONFIRMATION') ? 'THINKING' : currentState;
+    orb.setState(['IDLE','LISTENING','THINKING','SPEAKING'].includes(orbState)?orbState:'IDLE');
     statePill.textContent = currentState;
-    const colors = {IDLE:'#6E142C', LISTENING:'#8F1D3B', THINKING:'#A6894B', SPEAKING:'#B5985A', AWAITING_CONFIRMATION:'#A6894B'};
-    document.getElementById('stateDot').style.background = colors[currentState] || '#6E142C';
-    syncAmbientToState();
+    orbCoreStateText.textContent = currentState === 'AWAITING_CONFIRMATION' ? 'CONFIRM' : currentState;
+    orbCoreSubText.textContent = STATE_SUBTITLES[currentState] || '';
+    topModeReadout.textContent = currentState;
+    orbCoreStateText.style.color = (currentState==='LISTENING'||currentState==='THINKING'||currentState==='AWAITING_CONFIRMATION') ? '#B5985A' : '#F4F1EA';
+    statePills.forEach((pill) => { pill.classList.toggle('active', pill.dataset.state === (currentState==='AWAITING_CONFIRMATION'?'THINKING':currentState)); });
+    document.getElementById('stateDot').style.background = ({IDLE:'#6E142C',LISTENING:'#8F1D3B',THINKING:'#A6894B',SPEAKING:'#B5985A',AWAITING_CONFIRMATION:'#A6894B'})[currentState] || '#6E142C';
+    if(currentState==='LISTENING'){ micPill.textContent='MIC: LISTENING'; micPill.classList.add('active'); }
+    else if(currentState==='AWAITING_CONFIRMATION'){ micPill.textContent='MIC: SAY SURE/CANCEL'; micPill.classList.add('active'); }
+    else { micPill.textContent='MIC: IDLE'; micPill.classList.remove('active'); }
   }
 
-  function setVoiceprintStatus(p){
-    if(!p || !voicePill) return;
-    const st = (p.state || 'OFF').toUpperCase();
-    voicePill.textContent = 'VOICE LOCK: ' + st;
-    voicePill.classList.toggle('on', st === 'ENROLLED');
-    voicePill.classList.toggle('ok', st === 'MATCHED');
-    voicePill.classList.toggle('bad', st === 'REJECTED');
-    const detail = `mode=${p.mode || 'off'} enrolled=${!!p.enrolled} score=${p.score ?? '-'} reason=${p.reason || ''}`;
-    voicePill.title = detail;
+  function updateAudioSourceUI(mode, wasFallback=false){
+    if(mode==='LIVE'){ audioSourceBtn.className='px-3 py-1.5 rounded-full border border-[#8F1D3B]/65 bg-[#6E142C]/40 font-mono text-[10px] font-semibold tracking-[0.12em] text-[#F4F1EA] transition-all flex items-center gap-2'; audioSourceDot.className='w-1.5 h-1.5 rounded-full bg-[#8F1D3B] animate-pulse'; audioSourceText.textContent='LIVE MIC'; }
+    else { audioSourceBtn.className='px-3 py-1.5 rounded-full border border-[#A6894B]/30 bg-[#A6894B]/[0.07] hover:bg-[#A6894B]/[0.14] font-mono text-[10px] font-medium tracking-[0.12em] text-[#B5985A] transition-all flex items-center gap-2'; audioSourceDot.className='w-1.5 h-1.5 rounded-full bg-[#A6894B]'; audioSourceText.textContent=wasFallback?'SIM (NO MIC)':'SIM VOICE'; }
   }
 
-  function setConnectivity(mode){
-    const m = (mode || 'ONLINE').toUpperCase();
-    connPill.textContent = m;
-    connPill.classList.toggle('offline', m.includes('OFFLINE'));
-    connPill.title = m === 'OFFLINE CORE' ? 'Cloud unavailable; local failover active' : 'Cloud connectivity normal';
-  }
+  statePills.forEach((pill)=>{ pill.addEventListener('click', ()=>{ /* display-only; backend owns real state */ }); });
+  orbWrapper.addEventListener('click', ()=>{ /* visual only; real PTT is Ctrl+Shift+Space */ });
+  audioSourceBtn.addEventListener('click', async ()=>{ if(audioEngine.sourceMode==='SIM') await audioEngine.enableLiveMic(updateAudioSourceUI); else audioEngine.useSimVoice(updateAudioSourceUI); });
+  window.addEventListener('keydown', (e)=>{ if(e.code==='Space' && !e.repeat && document.activeElement?.id !== 'textInput'){ e.preventDefault(); isHoldingSpace=true; /* no local state override */ } });
+  window.addEventListener('keyup', (e)=>{ if(e.code==='Space' && isHoldingSpace){ e.preventDefault(); isHoldingSpace=false; } });
+  window.addEventListener('resize', ()=>orb.resize());
 
-  function renderMcpStatus(){
-    const names = Object.keys(mcpStatus);
-    if(!names.length){ mcpPill.textContent = 'MCP: --'; mcpPill.title='No MCP servers'; mcpPill.classList.remove('offline'); return; }
-    const vals = names.map(n=>mcpStatus[n]);
-    const down = vals.filter(v=>v==='down' || v==='degraded').length;
-    const ok = vals.filter(v=>v==='healthy').length;
-    mcpPill.textContent = down ? MCP: / : MCP: /;
-    mcpPill.classList.toggle('offline', down>0);
-    mcpPill.title = names.map(n=>${n}: ).join('
-');
-  }
-  function updateMcpStatus(payload){
-    if(!payload) return;
-    if(Array.isArray(payload.servers)){
-      payload.servers.forEach(s=>{ if(s && s.name) mcpStatus[s.name]=s.status; });
-    } else if(payload.name){
-      mcpStatus[payload.name] = payload.status || 'unknown';
-    }
-    renderMcpStatus();
-  }
+  // ---------- backend ----------
+  async function postJSON(url, body){ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return r.json(); }
+  function setSelectedDevice(id, value){ const sel=document.getElementById(id); if(!sel) return; const v=String(value ?? ''); const has=Array.from(sel.options).some(o=>o.value===v); if(!has && v){ const opt=document.createElement('option'); opt.value=v; opt.textContent=`${v} (unavailable)`; sel.appendChild(opt);} sel.value=v; }
+  async function loadAudioDevices(){ try{ const r=await fetch('/api/audio-devices'); const d=await r.json(); const fill=(sel,items,selected)=>{ if(!sel)return; sel.innerHTML=''; const def=document.createElement('option'); def.value=''; def.textContent='Auto (system default)'; sel.appendChild(def); (items||[]).forEach(dev=>{ const opt=document.createElement('option'); opt.value=String(dev.index); const host=dev.hostapi?` [${dev.hostapi}]`:''; opt.textContent=`${dev.name}${host} (#${dev.index})`; sel.appendChild(opt); }); setSelectedDevice(sel.id, selected||''); }; fill(document.getElementById('micSelect'), d.inputs||[], d.selected_mic_device||''); fill(document.getElementById('speakerSelect'), d.outputs||[], d.selected_speaker_device||''); const note=document.getElementById('deviceNote'); if(note) note.textContent=(d.ok===false)?`Device list unavailable: ${d.error||'unknown error'}`:'Changes apply to next listen/playback.'; }catch(e){ const note=document.getElementById('deviceNote'); if(note) note.textContent='Device list unavailable (sounddevice not ready).'; } }
 
-  function setPrivacyMode(enabled){
-    privacyMode = !!enabled;
-    privacyBtn.textContent = privacyMode ? 'PRIVACY: ON' : 'PRIVACY: OFF';
-    privacyBtn.classList.toggle('active', privacyMode);
-    privacyBtn.title = privacyMode ? 'Privacy mode ON: timeline paused, screen capture blocked' : 'Privacy mode OFF';
-  }
+  async function pushSettings(extra={}){ const payload={ sfx_volume:Number(document.getElementById('sfxVol').value)/100, voice_volume:Number(document.getElementById('voiceVol').value)/100, fx_enabled:document.getElementById('fxToggle').checked, ...extra }; try{ const d=await postJSON('/api/settings', payload); if(d&&d.ok) syncSettings(d);}catch(e){ log('settings save failed'); } }
+  function syncSettings(p){ if(!p) return; if(typeof p.sfx_volume==='number'){ document.getElementById('sfxVol').value=Math.round(p.sfx_volume*100); document.getElementById('sfxVal').textContent=Math.round(p.sfx_volume*100)+'%'; } if(typeof p.voice_volume==='number'){ document.getElementById('voiceVol').value=Math.round(p.voice_volume*100); document.getElementById('voiceVal').textContent=Math.round(p.voice_volume*100)+'%'; } if(typeof p.fx_enabled==='boolean'){ document.getElementById('fxToggle').checked=p.fx_enabled; document.getElementById('fxVal').textContent=p.fx_enabled?'ON':'OFF'; } if(typeof p.fx_depth==='number'){ document.getElementById('setFxDepth').value=Math.round(p.fx_depth*100); document.getElementById('setFxDepthVal').textContent=Math.round(p.fx_depth*100)+'%'; } if(typeof p.mic_device==='string') setSelectedDevice('micSelect', p.mic_device); if(typeof p.speaker_device==='string') setSelectedDevice('speakerSelect', p.speaker_device); if(typeof p.tts_voice==='string') document.getElementById('setTtsVoice').value=p.tts_voice; if(typeof p.tts_speech_rate==='number'){ document.getElementById('setSpeechRate').value=String(p.tts_speech_rate); document.getElementById('setSpeechRateVal').textContent=`${p.tts_speech_rate}%`; } if(typeof p.listen_window_seconds==='number'){ document.getElementById('setListenWindow').value=String(p.listen_window_seconds); document.getElementById('setListenWindowVal').textContent=`${p.listen_window_seconds}s`; } if(typeof p.voiceprint_mode==='string') document.getElementById('setVoiceprintMode').value=p.voiceprint_mode; if(typeof p.privacy_mode==='boolean'){ document.getElementById('setPrivacy').checked=p.privacy_mode; document.getElementById('setPrivacyVal').textContent=p.privacy_mode?'ON':'OFF'; privacyMode=p.privacy_mode; privacyBtn.textContent=p.privacy_mode?'PRIVACY: ON':'PRIVACY: OFF'; privacyBtn.classList.toggle('active',p.privacy_mode);} if(typeof p.focus_shield_enabled==='boolean'){ document.getElementById('setFocusShield').checked=p.focus_shield_enabled; document.getElementById('setFocusShieldVal').textContent=p.focus_shield_enabled?'ON':'OFF'; } if(typeof p.daily_briefing_enabled==='boolean'){ document.getElementById('setDailyBriefing').checked=p.daily_briefing_enabled; document.getElementById('setDailyBriefingVal').textContent=p.daily_briefing_enabled?'ON':'OFF'; } if(typeof p.auto_tuck_on_standby==='boolean'){ document.getElementById('setAutoTuck').checked=p.auto_tuck_on_standby; document.getElementById('setAutoTuckVal').textContent=p.auto_tuck_on_standby?'ON':'OFF'; } if(typeof p.default_visual_mode==='string'){ const m=p.default_visual_mode.toLowerCase(); if(['wake','orb','eyes'].includes(m)){ document.getElementById('setVisualMode').value=m; visualPref=m.toUpperCase(); applyVisualModeUI(); if(typeof p.call_verify_enabled==='boolean'){ document.getElementById('setCallVerify').checked=p.call_verify_enabled; document.getElementById('setCallVerifyVal').textContent=p.call_verify_enabled?'ON':'OFF'; } if(typeof p.call_verify_delay_sec==='number'){ document.getElementById('setCallDelay').value=String(p.call_verify_delay_sec); document.getElementById('setCallDelayVal').textContent=`${p.call_verify_delay_sec}s`; } if(typeof p.call_answer_mode==='string'){ document.getElementById('setCallAnswerMode').value=p.call_answer_mode; } } } }
 
-  function setFocusShield(st){
-    focusShield = st || {active:false, manual_dnd:false};
-    const active = !!focusShield.active;
-    const label = focusShield.manual_dnd ? 'DND: ON' : (active ? 'DND: AUTO' : 'DND: OFF');
-    dndBtn.textContent = label;
-    dndBtn.classList.toggle('active', active);
-    const reason = focusShield.reason ?  () : '';
-    const q = focusShield.queued ?  | queued:  : '';
-    dndBtn.title = active ? Focus Shield active. Non-urgent alerts held. : 'Focus Shield off';
-  }
+  async function loadStatus(){ try{ const r=await fetch('/api/status'); const s=await r.json(); applyState(s.state||'IDLE'); if(s.settings) syncSettings(s.settings); if(s.voiceprint) { voicePill.textContent = `VOICE LOCK: ${(s.voiceprint.state||'OFF').toUpperCase()}`; } if(s.connectivity){ connPill.textContent=String(s.connectivity).toUpperCase(); } if(typeof s.privacy_mode==='boolean'){ privacyMode=s.privacy_mode; privacyBtn.textContent=privacyMode?'PRIVACY: ON':'PRIVACY: OFF'; privacyBtn.classList.toggle('active',privacyMode);} if(s.mcp_status) updateMcpStatus(s.mcp_status); if(s.focus_shield) setFocusShield(s.focus_shield); if(typeof s.mic_device==='string') setSelectedDevice('micSelect', s.mic_device); if(typeof s.speaker_device==='string') setSelectedDevice('speakerSelect', s.speaker_device); if(s.call_active) showCallActive(s.call_active); }catch(e){ log('status load failed'); } }
+  async function loadSettingsPanel(){ try{ const r=await fetch('/api/settings'); const d=await r.json(); if(d&&d.ok) syncSettings(d);}catch(e){} }
 
-  function renderTelemetry(data){
-    const turns = (data && data.turns) || [];
-    const summary = (data && data.summary) || {};
-    telemetrySummary.textContent = `Last ${turns.length} turns | avg total ${summary.avg_total_ms || 0} ms | avg TTFT ${summary.avg_llm_ttft_ms || 0} ms | avg tool ${summary.avg_tool_exec_ms || 0} ms`;
-    telemetryList.innerHTML = '';
-    turns.forEach(t => {
-      const row = document.createElement('div'); row.className = 'telemetry-row';
-      const top = document.createElement('div'); top.className='meta';
-      const ok = t.tool_ok ? 'ok' : 'err';
-      const when = t.ts ? new Date(t.ts*1000).toLocaleTimeString() : '';
-      top.textContent = `#${t.id} ${when} | route=${t.route || '-'} | tools=${ok} (${t.tool_errors||0}) | total=${Math.round(t.total_ms||0)}ms`;
-      row.appendChild(top);
-      const metrics = [
-        ['STT', t.stt_ms||0],
-        ['TTFT', t.llm_ttft_ms||0],
-        ['TOOL', t.tool_exec_ms||0],
-        ['TTS1', t.tts_first_audio_ms||0],
-        ['TOTAL', t.total_ms||0],
-      ];
-      const maxv = Math.max(1, ...metrics.map(m=>Number(m[1])||0));
-      metrics.forEach(([label, val]) => {
-        const line = document.createElement('div'); line.className='wf';
-        const l = document.createElement('div'); l.className='lbl'; l.textContent = label;
-        const b = document.createElement('div'); b.className='bar';
-        const fill = document.createElement('span'); fill.style.width = Math.min(100, (Number(val)/maxv)*100) + '%'; b.appendChild(fill);
-        const v = document.createElement('div'); v.className='val'; v.textContent = Math.round(Number(val)||0) + 'ms';
-        line.appendChild(l); line.appendChild(b); line.appendChild(v); row.appendChild(line);
-      });
-      telemetryList.appendChild(row);
-    });
-  }
+  function updateStats(p){ const cpu=p.cpu??0,ram=p.ram??0,disk=p.disk??0; cpuBar.style.width=cpu+'%'; ramBar.style.width=ram+'%'; diskBar.style.width=disk+'%'; statsText.textContent=`CPU ${cpu.toFixed(1)}%  |  RAM ${ram.toFixed(1)}%  |  DISK ${disk.toFixed(1)}%`; document.getElementById('cpuVal').textContent=`${cpu.toFixed(0)}%`; document.getElementById('ramVal').textContent=`${ram.toFixed(0)}%`; document.getElementById('diskVal').textContent=`${disk.toFixed(0)}%`; }
+  function renderMcpStatus(){ const names=Object.keys(mcpStatus); if(!names.length){ mcpPill.textContent='MCP: --'; mcpPill.title='No MCP servers'; return; } const vals=names.map(n=>mcpStatus[n]); const down=vals.filter(v=>v==='down'||v==='degraded').length; const ok=vals.filter(v=>v==='healthy').length; mcpPill.textContent = down ? `MCP: ${ok}/${names.length}` : `MCP: ${ok}/${names.length}`; mcpPill.title = names.map(n=>`${n}: ${mcpStatus[n]}`).join('\n'); }
+  function updateMcpStatus(payload){ if(!payload) return; if(Array.isArray(payload.servers)){ payload.servers.forEach(s=>{ if(s&&s.name) mcpStatus[s.name]=s.status; }); } else if(payload.name){ mcpStatus[payload.name]=payload.status||'unknown'; } renderMcpStatus(); }
+  function setFocusShield(st){ focusShield=st||{active:false,manual_dnd:false}; const active=!!focusShield.active; dndBtn.textContent = focusShield.manual_dnd ? 'DND: ON' : (active ? 'DND: AUTO' : 'DND: OFF'); dndBtn.classList.toggle('active', active); }
+  function showConfirmation(p){ pendingConfirm=p; confirmMeta.textContent = `Action: ${p.action} | Tier ${p.tier} | Voice approval: ${p.voice_allowed ? 'allowed' : 'HUD only'}`; confirmPreview.textContent = JSON.stringify(p.preview || {}, null, 2); confirmCard.classList.remove('hidden'); noConfirm.classList.add('hidden'); }
+  function hideConfirmation(){ pendingConfirm=null; confirmCard.classList.add('hidden'); noConfirm.classList.remove('hidden'); }
+  function addArtifact(p){ const div=document.createElement('div'); div.className='artifact'; const pre=document.createElement('pre'); pre.textContent = typeof p.result === 'string' ? p.result : JSON.stringify(p.result||p,null,2); div.innerHTML = `<div class="small" style="color:#B5985A">${esc(p.name||p.kind||'artifact')}</div>`; div.appendChild(pre); artifacts.prepend(div); while(artifacts.children.length>10) artifacts.removeChild(artifacts.lastChild); }
+  function addTimerChip(p){ if(timers.querySelector('.small')) timers.innerHTML=''; const chip=document.createElement('div'); chip.className='timer'; chip.textContent = `${p.label || 'Timer'}: done`; timers.prepend(chip); }
+  async function loadTelemetry(){ try{ const r=await fetch('/api/telemetry?limit=20'); const d=await r.json(); renderTelemetry(d);}catch(e){} }
+  function renderTelemetry(data){ const turns=(data&&data.turns)||[]; const summary=(data&&data.summary)||{}; telemetrySummary.textContent = `Last ${turns.length} turns | avg total ${summary.avg_total_ms||0} ms | avg TTFT ${summary.avg_llm_ttft_ms||0} ms | avg tool ${summary.avg_tool_exec_ms||0} ms`; telemetryList.innerHTML=''; turns.forEach(t=>{ const item=document.createElement('div'); item.className='artifact'; item.innerHTML=`<div class="small">#${t.id} ${(t.ts?new Date(t.ts*1000).toLocaleTimeString():'')} | route=${t.route||'-'} | total=${Math.round(t.total_ms||0)}ms</div>`; telemetryList.appendChild(item); }); }
+  async function loadMissions(){ try{ const r=await fetch('/api/missions?limit=10'); const d=await r.json(); renderMissions((d&&d.missions)||[]);}catch(e){} }
+  function renderMissions(items){ const root=document.getElementById('missions'); root.innerHTML=''; if(!items.length){ root.innerHTML='<div class="small">No missions.</div>'; return; } items.slice(0,5).forEach(m=>{ const card=document.createElement('div'); card.className='artifact'; card.innerHTML=`<div class="small" style="color:#B5985A">${esc(m.status||'unknown')} · ${esc(m.goal||'')}</div>`; root.appendChild(card); }); }
 
-  async function loadTelemetry(){
-    try{
-      const r = await fetch('/api/telemetry?limit=20');
-      const data = await r.json();
-      renderTelemetry(data);
-    }catch(e){ /* ignore */ }
-  }
+  document.getElementById('sendBtn').onclick = sendText;
+  document.getElementById('textInput').addEventListener('keydown', (e)=>{ if(e.key==='Enter') sendText(); });
+  document.getElementById('hideInputBtn').onclick = ()=>{ const w=document.querySelector('footer .hud-panel'); if(w) w.classList.toggle('hidden'); };
+  async function sendText(){ const input=document.getElementById('textInput'); const text=input.value.trim(); if(!text) return; input.value=''; log('you: '+text); try{ await postJSON('/api/text',{text}); }catch(e){ log('send failed'); } }
 
-  function renderMissions(missions){
-    const wrap = document.getElementById('missions');
-    if(!missions || !missions.length){ wrap.innerHTML = '<div class="small">No missions.</div>'; return; }
-    wrap.innerHTML = '';
-    missions.slice(0,5).forEach(m => {
-      const card = document.createElement('div');
-      card.style.borderTop = '1px solid #1d1a1d';
-      card.style.padding = '8px 0';
-      const head = document.createElement('div');
-      head.className = 'meta';
-      head.textContent = `${m.id} | ${m.status} | ${(m.goal || '')}`.slice(0,120);
-      card.appendChild(head);
-      (m.steps || []).forEach(step => {
-        const row = document.createElement('div');
-        row.className = 'small';
-        const mark = step.status === 'completed' ? '[x]' : step.status === 'running' ? '[~]' : step.status === 'awaiting_approval' ? '[!]' : step.status === 'failed' ? '[X]' : '[ ]';
-        row.textContent = `${mark} ${step.title} (${step.status})`;
-        card.appendChild(row);
-      });
-      if(m.status === 'completed'){
-        const btn = document.createElement('button');
-        btn.className = 'btn ghost';
-        btn.style.marginTop = '6px';
-        btn.textContent = 'Copy result';
-        btn.onclick = ()=>navigator.clipboard.writeText(m.result_text || JSON.stringify(m, null, 2));
-        card.appendChild(btn);
-      }
-      wrap.appendChild(card);
-    });
-  }
+  document.getElementById('allowBtn').onclick = async ()=>{ if(!pendingConfirm) return; await postJSON('/api/confirm',{id:pendingConfirm.id, approved:true}); hideConfirmation(); };
+  document.getElementById('denyBtn').onclick = async ()=>{ if(!pendingConfirm) return; await postJSON('/api/confirm',{id:pendingConfirm.id, approved:false}); hideConfirmation(); };
+  document.getElementById('telemetryBtn').onclick = async ()=>{ telemetryDrawer.classList.toggle('show'); if(telemetryDrawer.classList.contains('show')) await loadTelemetry(); };
+  document.getElementById('telemetryCloseBtn').onclick = ()=>telemetryDrawer.classList.remove('show');
+  document.getElementById('settingsBtn').onclick = async ()=>{ settingsDrawer.classList.toggle('show'); if(settingsDrawer.classList.contains('show')) await loadSettingsPanel(); };
 
-  async function loadMissions(){
-    try{
-      const r = await fetch('/api/missions?limit=10');
-      const data = await r.json();
-      renderMissions(data.missions || []);
-    }catch(e){ /* ignore */ }
-  }
+  document.getElementById('closeBtn').onclick = async ()=>{ 
+    try { await fetch('/api/shutdown', {method:'POST'}); } catch(e) {}
+    try { window.close(); } catch(e) {}
+    setTimeout(()=>{ try{ window.location.href='about:blank'; }catch(e){} }, 300);
+  };
+  document.getElementById('settingsCloseBtn').onclick = ()=>settingsDrawer.classList.remove('show');
+  privacyBtn.onclick = async ()=>{ try{ const d=await postJSON('/api/privacy',{enabled: !privacyMode}); privacyMode=!!d.enabled; privacyBtn.textContent=privacyMode?'PRIVACY: ON':'PRIVACY: OFF'; privacyBtn.classList.toggle('active',privacyMode);}catch(e){ log('privacy toggle failed'); } };
+  dndBtn.onclick = async ()=>{ try{ const d=await postJSON('/api/focus_shield',{toggle:true}); setFocusShield(d); }catch(e){ log('focus shield toggle failed'); } };
 
-  // Clock
-  setInterval(()=>{ document.getElementById('clock').textContent = new Date().toLocaleString(); }, 1000);
+  const bind=(id,ev,fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener(ev,fn); };
+  bind('sfxVol','input',()=>pushSettings()); bind('voiceVol','input',()=>pushSettings()); bind('fxToggle','change',()=>pushSettings());
+  bind('setFxDepth','input',(e)=>{ document.getElementById('setFxDepthVal').textContent=`${e.target.value}%`; pushSettings({fx_depth:Number(e.target.value)/100}); });
+  bind('micSelect','change',(e)=>pushSettings({mic_device:e.target.value}));
+  bind('speakerSelect','change',(e)=>pushSettings({speaker_device:e.target.value}));
+  bind('setTtsVoice','change',(e)=>pushSettings({tts_voice:e.target.value}));
+  bind('setSpeechRate','input',(e)=>{ document.getElementById('setSpeechRateVal').textContent=`${e.target.value}%`; pushSettings({tts_speech_rate:Number(e.target.value)}); });
+  bind('setListenWindow','input',(e)=>{ document.getElementById('setListenWindowVal').textContent=`${e.target.value}s`; pushSettings({listen_window_seconds:Number(e.target.value)}); });
+  bind('setVoiceprintMode','change',(e)=>pushSettings({voiceprint_mode:e.target.value}));
+  bind('setPrivacy','change',(e)=>{ document.getElementById('setPrivacyVal').textContent=e.target.checked?'ON':'OFF'; pushSettings({privacy_mode:e.target.checked}); });
+  bind('setFocusShield','change',(e)=>{ document.getElementById('setFocusShieldVal').textContent=e.target.checked?'ON':'OFF'; pushSettings({focus_shield_enabled:e.target.checked}); });
+  bind('setDailyBriefing','change',(e)=>{ document.getElementById('setDailyBriefingVal').textContent=e.target.checked?'ON':'OFF'; pushSettings({daily_briefing_enabled:e.target.checked}); });
+  bind('setVisualMode','change',(e)=>{ const m=(e.target.value||'wake').toLowerCase(); visualPref=m.toUpperCase(); applyVisualModeUI(); pushSettings({default_visual_mode:m}); });
 
-  // Visual mode
-  let visualMode = localStorage.getItem('ultron_visual_mode') || 'ORB';
-  const modeOrbBtn = document.getElementById('modeOrb');
-  const modeEyesBtn = document.getElementById('modeEyes');
-  function applyVisualMode(){
-    modeOrbBtn.classList.toggle('active', visualMode === 'ORB');
-    modeEyesBtn.classList.toggle('active', visualMode === 'EYES');
-    localStorage.setItem('ultron_visual_mode', visualMode);
-  }
-  modeOrbBtn.onclick = ()=>{ visualMode='ORB'; applyVisualMode(); };
-  modeEyesBtn.onclick = ()=>{ visualMode='EYES'; applyVisualMode(); };
-  applyVisualMode();
+  bind('setCallVerify','change',(e)=>{ document.getElementById('setCallVerifyVal').textContent=e.target.checked?'ON':'OFF'; pushSettings({call_verify_enabled:e.target.checked}); });
+  bind('setCallDelay','input',(e)=>{ document.getElementById('setCallDelayVal').textContent=e.target.value+'s'; pushSettings({call_verify_delay_sec:parseInt(e.target.value,10)}); });
+  bind('setCallAnswerMode','change',(e)=>{ pushSettings({call_answer_mode:e.target.value}); });
 
-  // Audio engine (procedural, no external files)
-  let audioCtx = null, masterGain = null, sfxGain = null, pkGain = null, pkFilter = null, pkOsc1=null, pkOsc2=null, pkLfo=null, pkLfoGain=null, pkDelay=null, pkFeedback=null, chronoGain=null;
-  let audioUnlocked = false;
-  let pkEnabled = localStorage.getItem('ultron_pk_pendant') === '1';
-  let chronoEnabled = localStorage.getItem('ultron_chrono_tick') === '1';
-  let chronoTimer = null;
-  const pkBtn = document.getElementById('pkToggle');
-  const chronoBtn = document.getElementById('chronoToggle');
-  const chronoDot = document.getElementById('chronoDot');
-  const chronoLabel = document.getElementById('chronoLabel');
+  function showCallActive(call){ const pill=document.getElementById('callPill'); if(!pill) return; if(call && call.status && !['completed','failed','busy','no-answer','canceled'].includes(String(call.status).toLowerCase())){ pill.classList.remove('hidden'); pill.style.display='inline-flex'; document.getElementById('callPillText').textContent='CALL ACTIVE'; } else { pill.classList.add('hidden'); pill.style.display='none'; } }
+  async function hangupActiveCall(){ try{ await postJSON('/api/calls/hangup',{}); showCallActive(null); }catch(e){ log('hangup failed: '+e.message); } }
+  bind('hangupBtn','click',()=>hangupActiveCall());
 
-  function updateAudioToggles(){
-    pkBtn.classList.toggle('on', pkEnabled);
-    chronoBtn.classList.toggle('on', chronoEnabled);
-    chronoLabel.textContent = chronoEnabled ? 'CHRONO 60 BPM' : 'CHRONO OFF';
-  }
-  updateAudioToggles();
+  bind('setAutoTuck','change',(e)=>{ document.getElementById('setAutoTuckVal').textContent=e.target.checked?'ON':'OFF'; pushSettings({auto_tuck_on_standby:e.target.checked}); });
 
-  function ensureAudio(){
-    if(audioCtx) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if(!AC) return;
-    audioCtx = new AC();
-    masterGain = audioCtx.createGain(); masterGain.gain.value = 1.0; masterGain.connect(audioCtx.destination);
-    sfxGain = audioCtx.createGain(); sfxGain.gain.value = Number(document.getElementById('sfxVol').value)/100; sfxGain.connect(masterGain);
-
-    // PK pendant chain
-    pkFilter = audioCtx.createBiquadFilter(); pkFilter.type='lowpass'; pkFilter.frequency.value = 1400; pkFilter.Q.value = 0.2;
-    pkGain = audioCtx.createGain(); pkGain.gain.value = 0.0001;
-    pkDelay = audioCtx.createDelay(1.0); pkDelay.delayTime.value = 0.22;
-    pkFeedback = audioCtx.createGain(); pkFeedback.gain.value = 0.18;
-    const pkPan = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-    if(pkPan){ pkPan.pan.value = -0.15; }
-
-    pkOsc1 = audioCtx.createOscillator(); pkOsc1.type='sine'; pkOsc1.frequency.value = 528;
-    pkOsc2 = audioCtx.createOscillator(); pkOsc2.type='sine'; pkOsc2.frequency.value = 792;
-    const g1 = audioCtx.createGain(); g1.gain.value = 0.55;
-    const g2 = audioCtx.createGain(); g2.gain.value = 0.28;
-    pkLfo = audioCtx.createOscillator(); pkLfo.type='sine'; pkLfo.frequency.value = 7.6;
-    pkLfoGain = audioCtx.createGain(); pkLfoGain.gain.value = 10; // vibrato depth Hz
-    pkLfo.connect(pkLfoGain); pkLfoGain.connect(pkOsc1.frequency); pkLfoGain.connect(pkOsc2.frequency);
-
-    pkOsc1.connect(g1); pkOsc2.connect(g2);
-    g1.connect(pkFilter); g2.connect(pkFilter);
-    pkFilter.connect(pkGain);
-    // subtle stereo/space delay
-    pkGain.connect(pkDelay); pkDelay.connect(pkFeedback); pkFeedback.connect(pkDelay);
-    const wet = audioCtx.createGain(); wet.gain.value = 0.22;
-    pkDelay.connect(wet);
-    if(pkPan){ pkGain.connect(pkPan); pkPan.connect(sfxGain); wet.connect(pkPan); }
-    else { pkGain.connect(sfxGain); wet.connect(sfxGain); }
-
-    pkOsc1.start(); pkOsc2.start(); pkLfo.start();
-
-    // chrono tick gain
-    chronoGain = audioCtx.createGain(); chronoGain.gain.value = 0.0; chronoGain.connect(sfxGain);
-  }
-
-  async function unlockAudio(){
-    try{
-      ensureAudio();
-      if(audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
-      audioUnlocked = true;
-      syncAmbientToState();
-      if(chronoEnabled) startChrono();
-    }catch(e){ /* no autoplay errors surfaced */ }
-  }
-  window.addEventListener('pointerdown', unlockAudio, {once:false});
-  window.addEventListener('keydown', unlockAudio, {once:false});
-
-  function setSfxVolume(v){
-    if(sfxGain) sfxGain.gain.value = Math.max(0, Math.min(1, v));
-  }
-
-  function syncAmbientToState(){
-    if(!audioCtx || !pkGain) return;
-    const now = audioCtx.currentTime;
-    const target = (pkEnabled && currentState === 'IDLE') ? 0.18 : 0.0001;
-    pkGain.gain.cancelScheduledValues(now);
-    pkGain.gain.setTargetAtTime(target, now, 0.25);
-  }
-
-  function playChronoTick(){
-    if(!audioCtx || !chronoEnabled || !audioUnlocked) return;
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const osc2 = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    const lp = audioCtx.createBiquadFilter();
-    lp.type='lowpass'; lp.frequency.value=2200;
-    osc.type='triangle'; osc.frequency.setValueAtTime(920, now); osc.frequency.exponentialRampToValueAtTime(420, now+0.03);
-    osc2.type='sine'; osc2.frequency.setValueAtTime(180, now);
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(0.22, now+0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, now+0.09);
-    osc.connect(lp); osc2.connect(lp); lp.connect(g); g.connect(sfxGain);
-    osc.start(now); osc2.start(now); osc.stop(now+0.1); osc2.stop(now+0.1);
-    chronoDot.classList.add('tick');
-    setTimeout(()=>chronoDot.classList.remove('tick'), 80);
-  }
-
-  function startChrono(){
-    stopChrono();
-    if(!chronoEnabled) return;
-    playChronoTick();
-    chronoTimer = setInterval(playChronoTick, 1000); // 60 BPM
-  }
-  function stopChrono(){ if(chronoTimer){ clearInterval(chronoTimer); chronoTimer=null; } chronoDot.classList.remove('tick'); }
-
-  pkBtn.onclick = async ()=>{ pkEnabled=!pkEnabled; localStorage.setItem('ultron_pk_pendant', pkEnabled?'1':'0'); updateAudioToggles(); await unlockAudio(); syncAmbientToState(); };
-  chronoBtn.onclick = async ()=>{ chronoEnabled=!chronoEnabled; localStorage.setItem('ultron_chrono_tick', chronoEnabled?'1':'0'); updateAudioToggles(); await unlockAudio(); if(chronoEnabled) startChrono(); else stopChrono(); };
-
-  // SSE
   function connect(){
     const es = new EventSource('/api/events');
-    es.onmessage = (e) => {
-      try { handleEvent(JSON.parse(e.data)); } catch(err) { console.error(err); }
-    };
-    es.onerror = () => { log('SSE reconnecting...'); };
+    es.onmessage = (ev) => { try{ const msg=JSON.parse(ev.data); handleEvent(msg);}catch(e){} };
+    es.onerror = ()=>{ log('event stream disconnected (retrying)'); };
+  }
+  function handleEvent(msg){
+    const type = msg.type; const p = msg.payload || {};
+    if(type==='state_changed'){ applyState(p.to || 'IDLE'); if(p.reason) log(`state -> ${p.to} (${p.reason})`); }
+    else if(type==='transcript'){ if(p.final) log(`you: ${p.text}`); }
+    else if(type==='assistant_text'){ log(`ultron: ${p.text}`); setCaption(p.text); }
+    else if(type==='tool_started'){ log(`tool: ${p.name} (started)`); }
+    else if(type==='tool_finished'){ log(`tool: ${p.name} (${p.status})`); addArtifact(p); }
+    else if(type==='system_stats'){ updateStats(p); }
+    else if(type==='notification'){ log(`notify: ${p.title||''} ${p.message||''}`.trim()); addArtifact({name:'notification', result:p}); }
+    else if(type==='timer_fired'){ addTimerChip(p); log(`timer: ${p.label||'timer'}`); }
+    else if(type==='confirmation_request'){ showConfirmation(p); applyState('AWAITING_CONFIRMATION'); }
+    else if(type==='confirmation_result'){ hideConfirmation(); }
+    else if(type==='error'){ log(`error: ${p.message||''}`); }
+    else if(type==='settings_changed' || type==='settings_updated'){ syncSettings(p.settings ? p.settings : p); }
+    else if(type==='mic_level'){ micLevel = Math.max(0, Math.min(1, Number(p.level || 0))); }
+    else if(type==='voiceprint_status'){ if(p.state) voicePill.textContent = `VOICE LOCK: ${String(p.state).toUpperCase()}`; }
+    else if(type==='connectivity_changed'){ connPill.textContent = String(p.mode||'ONLINE').toUpperCase(); log(`connectivity: ${p.mode}`); }
+    else if(type==='mission_updated'){ loadMissions(); log(`mission: ${(p.goal||'').slice(0,40)} -> ${p.status}`); }
+    else if(type==='mcp_health_changed'){ updateMcpStatus(p); log(`mcp: ${p.name||''} ${p.status||''}`.trim()); }
+    else if(type==='daily_briefing'){ addArtifact({kind:'daily_briefing', text:p.text || '', data:p}); log('daily briefing ready'); }
+    else if(type==='focus_shield_changed'){ setFocusShield(p); log(`focus shield: ${p.active ? 'active' : 'off'}`); }
+    else if(type==='privacy_mode_changed'){ privacyMode=!!p.enabled; privacyBtn.textContent=privacyMode?'PRIVACY: ON':'PRIVACY: OFF'; privacyBtn.classList.toggle('active',privacyMode); const sp=document.getElementById('setPrivacy'); if(sp){sp.checked=privacyMode; document.getElementById('setPrivacyVal').textContent=privacyMode?'ON':'OFF';} log(`privacy mode: ${privacyMode?'ON':'OFF'}`); }
+    else if(type==='call_status_changed'){ showCallActive({status:p.status, id:p.id}); if(p.status) log(`call: ${p.status}`); }
   }
 
-  function handleEvent(ev){
-    const type = ev.type;
-    const p = ev.payload || {};
-    if(type === 'state_changed'){ setState(p.to || 'IDLE'); log(`state: ${p.from} -> ${p.to}`); }
-    else if(type === 'partial_transcript'){ if(p.final) { setCaption('Heard: ' + p.text); log('you: ' + p.text); } }
-    else if(type === 'assistant_text'){ setCaption(p.text || ''); log('ultron: ' + (p.text||'')); }
-    else if(type === 'tool_started'){ log(`tool started: ${p.name}`); }
-    else if(type === 'tool_finished'){ log(`tool finished: ${p.name}`); renderToolArtifact(p); }
-    else if(type === 'artifact'){ /* generic */ }
-    else if(type === 'timer_done'){ addTimerChip(p); log(`timer done: ${p.label}`); setCaption(`Timer done: ${p.label}`); }
-    else if(type === 'confirmation_request'){ showConfirmation(p); setState('AWAITING_CONFIRMATION'); }
-    else if(type === 'error'){ log('error: ' + (p.message||'')); }
-    else if(type === 'settings_changed'){ syncSettings(p); }
-    else if(type === 'mic_level'){ micLevel = Math.max(0, Math.min(1, Number(p.level || 0))); }
-    else if(type === 'voiceprint_status'){ setVoiceprintStatus(p); }
-    else if(type === 'connectivity_changed'){ setConnectivity(p.mode || 'ONLINE'); log(`connectivity: ${p.mode}`); }
-    else if(type === 'mission_updated'){ loadMissions(); log(`mission: ${(p.goal||'').slice(0,40)} -> ${p.status}`); }
-    else if(type === 'mcp_health_changed'){ updateMcpStatus(p); log(mcp:  ); }
-    else if(type === 'daily_briefing'){ addArtifact({kind:'daily_briefing', text:p.text || '', data:p}); log('daily briefing ready'); }
-    else if(type === 'focus_shield_changed'){ setFocusShield(p); log(ocus shield: ); }
-    else if(type === 'catch_up_digest'){ addArtifact({kind:'catch_up_digest', text:p.text || p.summary || '', data:p}); log('catch-up digest'); }
-    else if(type === 'proactive_held'){ log(held ()); }
-    else if(type === 'privacy_mode_changed'){ setPrivacyMode(!!p.enabled); log(`privacy mode: ${p.enabled ? 'ON' : 'OFF'}`); }
-    else if(type === 'assistant_text' || type === 'tool_finished' || type === 'error'){ loadTelemetry(); }
-  }
+  // clock
+  function tickClock(){ document.getElementById('clock').textContent = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+  setInterval(tickClock, 1000); tickClock();
 
-  function renderToolArtifact(p){
-    const name = p.name || 'tool';
-    const result = p.result;
-    if(name === 'get_system_stats' && result && typeof result === 'object'){
-      const cpu = Number(result.cpu_percent||0), ram=Number(result.ram_percent||0), disk=Number(result.disk_percent||0);
-      document.getElementById('cpuBar').style.width = cpu+'%';
-      document.getElementById('ramBar').style.width = ram+'%';
-      document.getElementById('diskBar').style.width = disk+'%';
-      document.getElementById('statsText').textContent = `CPU ${cpu}% | RAM ${ram}% (${result.ram_used_gb}/${result.ram_total_gb} GB) | Disk ${disk}% (${result.disk_used_gb}/${result.disk_total_gb} GB)`;
-      return;
-    }
-    const card = document.createElement('div'); card.className='card';
-    const h = document.createElement('h4'); h.textContent = name; card.appendChild(h);
-    if(name === 'web_search' && result && Array.isArray(result.results)){
-      result.results.slice(0,5).forEach(r => {
-        const d = document.createElement('div'); d.className='source';
-        const a = document.createElement('a'); a.href = r.href || r.url || '#'; a.target='_blank'; a.textContent = r.title || r.href || r.url || 'result';
-        d.appendChild(a);
-        const s = document.createElement('div'); s.className='small'; s.textContent = (r.body || r.snippet || r.description || '').slice(0,140);
-        d.appendChild(s); card.appendChild(d);
-      });
-    } else if (kind === 'daily_briefing' || name === 'daily_briefing') {
-      const data = result || p.data || {};
-      const pre = document.createElement('pre');
-      pre.textContent = data.text || (typeof result === 'string' ? result : JSON.stringify(data, null, 2));
-      card.appendChild(pre);
-    } else if (kind === 'catch_up_digest') {
-      const data = result || p.data || {};
-      const pre = document.createElement('pre');
-      pre.textContent = data.text || data.summary || JSON.stringify(data, null, 2);
-      card.appendChild(pre);
-    } else if (name === 'focus_report' && result && result.report) {
-      const rep = result.report;
-      const sum = document.createElement('div'); sum.className='small';
-      sum.textContent = `Last ${rep.hours}h | Total focused: ${rep.total_human || (rep.total_seconds + 's')}`;
-      card.appendChild(sum);
-      (rep.top_apps || []).slice(0,8).forEach(a => {
-        const row = document.createElement('div'); row.className='meta';
-        row.textContent = `${a.name}: ${a.human}`;
-        card.appendChild(row);
-      });
-      const btn = document.createElement('button'); btn.className='btn ghost'; btn.textContent='Copy'; btn.onclick=()=>navigator.clipboard.writeText(JSON.stringify(rep, null, 2)); card.appendChild(btn);
-    } else if (name === 'write_note' || name === 'read_file' || name === 'search_files' || name === 'query_workspace' || name === 'recall_past_sessions' || name === 'query_recent_activity') {
-      const pre = document.createElement('pre'); pre.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2); card.appendChild(pre);
-      const btn = document.createElement('button'); btn.className='btn ghost'; btn.textContent='Copy'; btn.onclick=()=>navigator.clipboard.writeText(pre.textContent); card.appendChild(btn);
-    } else {
-      const pre = document.createElement('pre'); pre.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2); card.appendChild(pre);
-    }
-    artifacts.prepend(card);
-    while(artifacts.children.length > 12) artifacts.removeChild(artifacts.lastChild);
-  }
+  // animate orb
+  let prevTime = performance.now();
+  function tick(now){ const dt=Math.min(0.05,(now-prevTime)/1000); prevTime=now; const simState = (currentState==='AWAITING_CONFIRMATION')?'THINKING':currentState; const {spectrum,rms,dbfs}=audioEngine.update(simState, dt); const boost = (currentState==='LISTENING' ? Math.max(rms, micLevel*0.6) : rms); orb.render(spectrum, boost, dt); const formattedDb=`${dbfs.toFixed(1)} dB`; dockDbReadout.textContent=formattedDb; topDbReadout.textContent=`${dbfs.toFixed(1)} dBFS`; requestAnimationFrame(tick); }
 
-  function addTimerChip(p){
-    const wrap = document.getElementById('timers');
-    if(wrap.querySelector('.small')) wrap.innerHTML='';
-    const chip = document.createElement('div'); chip.className='timer';
-    chip.textContent = `${p.label || 'Timer'}: done`;
-    wrap.prepend(chip);
-  }
-
-  function showConfirmation(p){
-    pendingConfirm = p;
-    confirmMeta.textContent = `Action: ${p.action} | Tier ${p.tier} | Voice approval: ${p.voice_allowed ? 'allowed' : 'HUD only'}`;
-    confirmPreview.textContent = JSON.stringify(p.preview || {}, null, 2);
-    confirmCard.classList.remove('hidden');
-    noConfirm.classList.add('hidden');
-  }
-  function hideConfirmation(){
-    pendingConfirm = null;
-    confirmCard.classList.add('hidden');
-    noConfirm.classList.remove('hidden');
-  }
-
-  document.getElementById('allowBtn').onclick = async () => {
-    if(!pendingConfirm) return;
-    await fetch('/api/confirm', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: pendingConfirm.id, approved:true})});
-    log('confirmation: allowed'); hideConfirmation();
-  };
-  document.getElementById('denyBtn').onclick = async () => {
-    if(!pendingConfirm) return;
-    await fetch('/api/confirm', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: pendingConfirm.id, approved:false})});
-    log('confirmation: denied'); hideConfirmation();
-  };
-
-  // Text input
-  const input = document.getElementById('textInput');
-  async function sendText(){
-    const text = input.value.trim(); if(!text) return;
-    input.value='';
-    log('you: ' + text);
-    await fetch('/api/text', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
-  }
-  document.getElementById('sendBtn').onclick = sendText;
-  input.addEventListener('keydown', (e)=>{ if(e.key==='Enter') sendText(); });
-  document.getElementById('hideInputBtn').onclick = ()=>{ document.querySelector('.bottom').classList.toggle('hidden'); };
-  document.getElementById('telemetryBtn').onclick = async ()=>{ telemetryDrawer.classList.toggle('show'); if(telemetryDrawer.classList.contains('show')) await loadTelemetry(); };
-  document.getElementById('telemetryCloseBtn').onclick = ()=>{ telemetryDrawer.classList.remove('show'); };
-  privacyBtn.onclick = async ()=>{
-    try{
-      const r = await fetch('/api/privacy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({enabled: !privacyMode})});
-      const data = await r.json();
-      setPrivacyMode(!!data.enabled);
-    }catch(e){ log('privacy toggle failed'); }
-  };
-  dndBtn.onclick = async ()=>{
-    try{
-      const r = await fetch('/api/focus_shield', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({toggle: true})});
-      const data = await r.json();
-      setFocusShield(data);
-    }catch(e){ log('focus shield toggle failed'); }
-  };
-
-  window.addEventListener('keydown', (e)=>{
-    if(e.key === '/' && document.activeElement !== input){ e.preventDefault(); document.querySelector('.bottom').classList.remove('hidden'); input.focus(); }
-    if(e.key === 'Escape' && document.activeElement === input){ input.blur(); }
-  });
-
-  // settings
-  async function pushSettings(){
-    const sfx = Number(document.getElementById('sfxVol').value)/100;
-    const voice = Number(document.getElementById('voiceVol').value)/100;
-    const fx = document.getElementById('fxToggle').checked;
-    document.getElementById('sfxVal').textContent = Math.round(sfx*100)+'%';
-    document.getElementById('voiceVal').textContent = Math.round(voice*100)+'%';
-    document.getElementById('fxVal').textContent = fx ? 'ON' : 'OFF';
-    setSfxVolume(sfx);
-    await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({sfx_volume:sfx, voice_volume:voice, fx_enabled:fx})});
-  }
-  function syncSettings(p){
-    if(typeof p.sfx_volume === 'number'){ document.getElementById('sfxVol').value = Math.round(p.sfx_volume*100); document.getElementById('sfxVal').textContent = Math.round(p.sfx_volume*100)+'%'; setSfxVolume(p.sfx_volume); }
-    if(typeof p.voice_volume === 'number'){ document.getElementById('voiceVol').value = Math.round(p.voice_volume*100); document.getElementById('voiceVal').textContent = Math.round(p.voice_volume*100)+'%'; }
-    if(typeof p.fx_enabled === 'boolean'){ document.getElementById('fxToggle').checked = p.fx_enabled; document.getElementById('fxVal').textContent = p.fx_enabled?'ON':'OFF'; }
-  }
-  document.getElementById('sfxVol').addEventListener('input', pushSettings);
-  document.getElementById('voiceVol').addEventListener('input', pushSettings);
-  document.getElementById('fxToggle').addEventListener('change', pushSettings);
-
-  async function loadStatus(){
-    try{
-      const r = await fetch('/api/status'); const s = await r.json();
-      setState(s.state || 'IDLE');
-      document.getElementById('sfxVol').value = Math.round((s.sfx_volume||0.35)*100);
-      document.getElementById('voiceVol').value = Math.round((s.voice_volume||0.85)*100);
-      document.getElementById('fxToggle').checked = !!s.fx_enabled;
-      document.getElementById('sfxVal').textContent = document.getElementById('sfxVol').value+'%';
-      document.getElementById('voiceVal').textContent = document.getElementById('voiceVol').value+'%';
-      document.getElementById('fxVal').textContent = s.fx_enabled ? 'ON':'OFF';
-      if(s.voiceprint) setVoiceprintStatus(s.voiceprint);
-      if(s.connectivity) setConnectivity(s.connectivity);
-      if(typeof s.privacy_mode === 'boolean') setPrivacyMode(s.privacy_mode);
-      if(s.mcp_status) updateMcpStatus(s.mcp_status);
-      if(s.focus_shield) setFocusShield(s.focus_shield);
-    }catch(e){ log('status load failed'); }
-  }
-
-  // Canvas visuals
-  const canvas = document.getElementById('orb');
-  const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height, cx=W/2, cy=H/2;
-  let mouseX = cx, mouseY = cy, lookX = 0, lookY = 0;
-  canvas.addEventListener('mousemove', (e)=>{
-    const r = canvas.getBoundingClientRect();
-    mouseX = (e.clientX - r.left) * (W / r.width);
-    mouseY = (e.clientY - r.top) * (H / r.height);
-  });
-  window.addEventListener('mousemove', (e)=>{
-    // also track outside canvas lightly
-    const r = canvas.getBoundingClientRect();
-    const x = (e.clientX - (r.left + r.width/2)) / (r.width/2);
-    const y = (e.clientY - (r.top + r.height/2)) / (r.height/2);
-    lookX = Math.max(-1, Math.min(1, x));
-    lookY = Math.max(-1, Math.min(1, y));
-  });
-
-  // 128 filaments for orb
-  const filaments = Array.from({length:128}, (_,i)=>{
-    const angle = (i/128)*Math.PI*2;
-    return {angle, len: 180 + Math.random()*320, phase:Math.random()*Math.PI*2, speed:0.004+Math.random()*0.008, wobble:8+Math.random()*20};
-  });
-
-  function stateParams(){
-    switch(currentState){
-      case 'LISTENING': return {coreR:120, pulse:0.18, speed:1.6, red:'#B31E45', gold:'#C7A45A', corona:1.15, lissa:1.0};
-      case 'THINKING': return {coreR:108, pulse:0.10, speed:2.6, red:'#8F1D3B', gold:'#D6B46A', corona:0.95, lissa:1.8};
-      case 'SPEAKING': return {coreR:128, pulse:0.24, speed:2.0, red:'#C4254D', gold:'#E0C07A', corona:1.25, lissa:1.3};
-      case 'AWAITING_CONFIRMATION': return {coreR:118, pulse:0.14, speed:1.0, red:'#A6894B', gold:'#F0D68A', corona:1.0, lissa:0.8};
-      default: return {coreR:110, pulse:0.08, speed:0.8, red:'#6E142C', gold:'#A6894B', corona:1.0, lissa:0.7};
-    }
-  }
-
-  function drawOrb(){
-    const p = stateParams();
-    ctx.clearRect(0,0,W,H);
-    const g = ctx.createRadialGradient(cx,cy,20,cx,cy,420);
-    g.addColorStop(0, 'rgba(143,29,59,0.20)');
-    g.addColorStop(0.35, 'rgba(110,20,44,0.10)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
-
-    for(let i=0;i<filaments.length;i++){
-      const f = filaments[i];
-      const a = f.angle + Math.sin(t*f.speed*p.speed + f.phase)*0.03;
-      const base = 170 * p.corona;
-      const len = base + f.len*0.25 + Math.sin(t*1.8*p.speed + f.phase)*f.wobble*p.corona;
-      const x1 = cx + Math.cos(a)*(p.coreR+18);
-      const y1 = cy + Math.sin(a)*(p.coreR+18);
-      const x2 = cx + Math.cos(a)*(p.coreR+18+len);
-      const y2 = cy + Math.sin(a)*(p.coreR+18+len);
-      const alpha = 0.08 + (i%5===0?0.08:0) + (Math.sin(t*2+f.phase)+1)*0.03;
-      ctx.strokeStyle = `rgba(166,137,75,${alpha.toFixed(3)})`;
-      ctx.lineWidth = (i%8===0)?1.8:0.8;
-      ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
-    }
-    ctx.save();
-    ctx.strokeStyle='rgba(166,137,75,0.22)'; ctx.lineWidth=1.2;
-    ctx.beginPath(); ctx.arc(cx,cy,p.coreR+210*p.corona,0,Math.PI*2); ctx.stroke();
-    ctx.strokeStyle='rgba(143,29,59,0.25)';
-    ctx.beginPath(); ctx.arc(cx,cy,p.coreR+150*p.corona,0,Math.PI*2); ctx.stroke();
-    ctx.restore();
-
-    function liss(scale, aMul, bMul, phase, color, width, alpha){
-      ctx.save();
-      ctx.beginPath();
-      for(let i=0;i<=720;i++){
-        const ang = (i/720)*Math.PI*2;
-        const r = scale * (0.72 + 0.28*Math.sin(aMul*ang + t*p.lissa + phase)) * (1 + p.pulse*Math.sin(t*2.2*p.speed));
-        const x = cx + Math.cos(ang + 0.15*Math.sin(t*0.7)) * r * (0.85 + 0.15*Math.cos(bMul*ang + phase));
-        const y = cy + Math.sin(ang + 0.15*Math.cos(t*0.6)) * r * (0.85 + 0.15*Math.sin(bMul*ang + phase*0.7));
-        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle=color; ctx.globalAlpha=alpha; ctx.lineWidth=width; ctx.stroke();
-      ctx.globalAlpha=alpha*0.25; ctx.fillStyle=color; ctx.fill();
-      ctx.restore();
-    }
-    liss(p.coreR*1.05, 3, 2, 0.0, p.red, 2.2, 0.95);
-    liss(p.coreR*0.82, 5, 4, Math.PI/2, p.gold, 1.4, 0.75);
-    liss(p.coreR*0.58, 2, 3, Math.PI/3, '#F4F1EA', 0.8, 0.18);
-
-    const coreG = ctx.createRadialGradient(cx,cy,0,cx,cy,p.coreR*0.9);
-    coreG.addColorStop(0,'rgba(244,241,234,0.10)');
-    coreG.addColorStop(0.25,'rgba(143,29,59,0.35)');
-    coreG.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.fillStyle=coreG; ctx.beginPath(); ctx.arc(cx,cy,p.coreR*0.9,0,Math.PI*2); ctx.fill();
-
-    for(let i=0;i<96;i++){
-      const a=(i/96)*Math.PI*2 + t*0.05*p.speed;
-      const r1=p.coreR+18, r2=r1 + (i%8===0?18:8);
-      ctx.strokeStyle = i%8===0 ? 'rgba(166,137,75,0.45)' : 'rgba(143,29,59,0.35)';
-      ctx.lineWidth = i%8===0?1.4:0.7;
-      ctx.beginPath(); ctx.moveTo(cx+Math.cos(a)*r1,cy+Math.sin(a)*r1); ctx.lineTo(cx+Math.cos(a)*r2,cy+Math.sin(a)*r2); ctx.stroke();
-    }
-  }
-
-  function drawEyes(){
-    ctx.clearRect(0,0,W,H);
-    const t2 = t;
-    // background
-    const bg = ctx.createRadialGradient(cx,cy,40,cx,cy,520);
-    bg.addColorStop(0,'rgba(90,18,38,0.18)');
-    bg.addColorStop(0.5,'rgba(30,10,16,0.10)');
-    bg.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
-
-    // faceplate
-    ctx.save();
-    ctx.translate(cx,cy);
-    const plateW = 760, plateH = 430;
-    ctx.beginPath();
-    ctx.moveTo(-plateW/2, -plateH*0.15);
-    ctx.lineTo(-plateW*0.28, -plateH/2);
-    ctx.lineTo(plateW*0.28, -plateH/2);
-    ctx.lineTo(plateW/2, -plateH*0.15);
-    ctx.lineTo(plateW*0.42, plateH*0.35);
-    ctx.lineTo(plateW*0.18, plateH/2);
-    ctx.lineTo(-plateW*0.18, plateH/2);
-    ctx.lineTo(-plateW*0.42, plateH*0.35);
-    ctx.closePath();
-    const metal = ctx.createLinearGradient(0,-plateH/2,0,plateH/2);
-    metal.addColorStop(0,'#2a2b30'); metal.addColorStop(0.45,'#17181c'); metal.addColorStop(1,'#0d0d10');
-    ctx.fillStyle = metal; ctx.fill();
-    ctx.strokeStyle = 'rgba(166,137,75,0.22)'; ctx.lineWidth = 2; ctx.stroke();
-
-    // panel lines
-    ctx.strokeStyle='rgba(255,255,255,0.05)'; ctx.lineWidth=1;
-    for(let i=-3;i<=3;i++){ ctx.beginPath(); ctx.moveTo(-320+i*80,-170); ctx.lineTo(-260+i*70,170); ctx.stroke(); }
-    // cheek/temple vents
-    function vent(x,y,w,h,glow){
-      ctx.save(); ctx.translate(x,y);
-      ctx.fillStyle='#0b0b0d'; ctx.fillRect(-w/2,-h/2,w,h);
-      for(let i=0;i<5;i++){
-        const yy = -h/2 + 6 + i*(h-12)/4;
-        ctx.fillStyle = glow ? 'rgba(181,52,72,0.55)' : 'rgba(70,20,30,0.35)';
-        ctx.fillRect(-w/2+4, yy, w-8, 2);
-      }
-      if(glow){ ctx.shadowColor='rgba(255,60,80,0.7)'; ctx.shadowBlur=18; ctx.strokeStyle='rgba(181,52,72,0.35)'; ctx.strokeRect(-w/2,-h/2,w,h); }
-      ctx.restore();
-    }
-    const ventGlow = (currentState==='LISTENING'||currentState==='SPEAKING'||currentState==='THINKING') ? 0.8 : 0.25;
-    vent(-320,-10,28,120,ventGlow>0.5); vent(320,-10,28,120,ventGlow>0.5);
-    vent(-250,-150,70,16,ventGlow>0.5); vent(250,-150,70,16,ventGlow>0.5);
-
-    // furrowed brow for speaking
-    const browFurrow = currentState==='SPEAKING' ? (10 + Math.sin(t2*8)*2) : (currentState==='THINKING'?6:2);
-    ctx.strokeStyle='rgba(90,25,35,0.7)'; ctx.lineWidth=5;
-    ctx.beginPath(); ctx.moveTo(-260,-120+browFurrow); ctx.lineTo(-60,-150+browFurrow*0.4); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(260,-120+browFurrow); ctx.lineTo(60,-150+browFurrow*0.4); ctx.stroke();
-
-    // eyes
-    const eyeOffsetX = 165, eyeY = -10;
-    const blink = (currentState==='IDLE' && Math.sin(t2*0.7) > 0.985) ? 1 : 0;
-    drawEye(-eyeOffsetX, eyeY, -1, blink);
-    drawEye(eyeOffsetX, eyeY, 1, blink);
-
-    // scan sweep
-    if(currentState==='THINKING'){
-      const sweep = ((t2*220) % 900) - 450;
-      ctx.save();
-      ctx.globalCompositeOperation='screen';
-      const grad = ctx.createLinearGradient(sweep-40,0,sweep+40,0);
-      grad.addColorStop(0,'rgba(255,80,100,0)');
-      grad.addColorStop(0.5,'rgba(255,120,140,0.45)');
-      grad.addColorStop(1,'rgba(255,80,100,0)');
-      ctx.fillStyle=grad;
-      ctx.fillRect(-380,-120,760,220);
-      ctx.strokeStyle='rgba(255,170,180,0.7)'; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.moveTo(sweep,-120); ctx.lineTo(sweep,100); ctx.stroke();
-      ctx.fillStyle='rgba(255,200,210,0.8)'; ctx.font='16px Consolas, monospace'; ctx.fillText('SCAN', sweep+8, -95);
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
-  function drawEye(x,y,side,blink){
-    ctx.save();
-    ctx.translate(x,y);
-    const slant = side * 0.22;
-    ctx.rotate(slant);
-    const w=210, h=78;
-
-    // cavity
-    ctx.beginPath();
-    ctx.moveTo(-w, 0);
-    ctx.lineTo(-w*0.55, -h);
-    ctx.lineTo(w*0.62, -h*0.78);
-    ctx.lineTo(w, 0);
-    ctx.lineTo(w*0.58, h*0.82);
-    ctx.lineTo(-w*0.58, h);
-    ctx.closePath();
-    const cav = ctx.createLinearGradient(0,-h,0,h);
-    cav.addColorStop(0,'#12090b'); cav.addColorStop(1,'#050304');
-    ctx.fillStyle=cav; ctx.fill();
-    ctx.strokeStyle='rgba(166,137,75,0.18)'; ctx.lineWidth=2; ctx.stroke();
-
-    // glow
-    const glow = ctx.createRadialGradient(0,0,10,0,0,150);
-    const glowColor = currentState==='AWAITING_CONFIRMATION' ? 'rgba(214,176,106,' : 'rgba(170,30,55,';
-    const micBoost = (currentState==='LISTENING' ? micLevel*0.18 : 0);
-    const intensity = currentState==='SPEAKING' ? 0.35+Math.sin(t*10)*0.08 : currentState==='LISTENING' ? (0.24 + micBoost) : currentState==='THINKING' ? 0.22 : 0.10;
-    glow.addColorStop(0, glowColor + intensity + ')');
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle=glow; ctx.fillRect(-w-20,-h-20,(w+20)*2,(h+20)*2);
-
-    // shutters / aperture
-    let open = 0.15;
-    if(currentState==='LISTENING') open = 0.88 + Math.min(0.10, micLevel*0.12);
-    else if(currentState==='THINKING') open = 0.75;
-    else if(currentState==='SPEAKING') open = 0.9 + Math.sin(t*8)*0.05;
-    else if(currentState==='AWAITING_CONFIRMATION') open = 0.8;
-    if(blink) open = 0.05;
-
-    // 12-blade micro apertures
-    const blades = 12;
-    for(let i=0;i<blades;i++){
-      const a = (i/blades)*Math.PI*2;
-      const inner = 18 + (1-open)*34;
-      const outer = 78;
-      ctx.save();
-      ctx.rotate(a);
-      ctx.beginPath();
-      ctx.moveTo(inner, -6);
-      ctx.lineTo(outer, -14);
-      ctx.lineTo(outer, 14);
-      ctx.lineTo(inner, 6);
-      ctx.closePath();
-      ctx.fillStyle = `rgba(${currentState==='AWAITING_CONFIRMATION'?'166,137,75':'110,22,38'},${0.12 + (1-open)*0.25})`;
-      ctx.fill();
-      ctx.strokeStyle='rgba(0,0,0,0.45)'; ctx.lineWidth=1; ctx.stroke();
-      ctx.restore();
-    }
-
-    // pupil/plasma core
-    const px = lookX * 22 * (currentState==='IDLE'?0.2:1);
-    const py = lookY * 10 * (currentState==='IDLE'?0.2:1);
-    const pulse = 1 + (currentState==='SPEAKING' ? Math.sin(t*12)*0.12 : Math.sin(t*3)*0.03);
-    const coreR = (currentState==='IDLE'? 10 : 16) * pulse;
-    const coreColor1 = currentState==='AWAITING_CONFIRMATION' ? '#F0D68A' : '#FF7A88';
-    const coreColor2 = currentState==='AWAITING_CONFIRMATION' ? '#A6894B' : '#8F1D3B';
-    const coreG = ctx.createRadialGradient(px,py,0,px,py,coreR*3);
-    coreG.addColorStop(0, coreColor1);
-    coreG.addColorStop(0.35, coreColor2);
-    coreG.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = coreG;
-    ctx.beginPath(); ctx.ellipse(px,py, coreR*2.4, coreR*1.2, 0, 0, Math.PI*2); ctx.fill();
-
-    // slit when idle
-    if(currentState==='IDLE' && !blink){
-      ctx.fillStyle='rgba(180,35,55,0.75)';
-      ctx.fillRect(-55, -2, 110, 4);
-      ctx.shadowColor='rgba(255,50,70,0.9)'; ctx.shadowBlur=12;
-      ctx.fillRect(-35,-1,70,2); ctx.shadowBlur=0;
-    }
-
-    // mechanical shutter bars
-    const shutter = 1-open;
-    ctx.fillStyle='rgba(20,20,24,0.92)';
-    ctx.fillRect(-w, -h*shutter, w*2, h*shutter*0.95);
-    ctx.fillRect(-w, h - h*shutter*0.95, w*2, h*shutter*0.95);
-    ctx.strokeStyle='rgba(166,137,75,0.12)';
-    ctx.beginPath(); ctx.moveTo(-w, -h*shutter + h*shutter*0.95); ctx.lineTo(w, -h*shutter + h*shutter*0.95); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-w, h - h*shutter*0.95); ctx.lineTo(w, h - h*shutter*0.95); ctx.stroke();
-
-    // LOCK brackets
-    if(currentState==='AWAITING_CONFIRMATION'){
-      ctx.strokeStyle='rgba(214,176,106,0.95)'; ctx.lineWidth=2.5; ctx.shadowColor='rgba(214,176,106,0.6)'; ctx.shadowBlur=10;
-      const bs=34;
-      [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([sx,sy])=>{
-        const bx = px + sx*bs, by = py + sy*bs;
-        ctx.beginPath(); ctx.moveTo(bx, by - sy*14); ctx.lineTo(bx, by); ctx.lineTo(bx - sx*14, by); ctx.stroke();
-      });
-      ctx.shadowBlur=0;
-      ctx.fillStyle='rgba(214,176,106,0.8)'; ctx.font='12px Consolas, monospace'; ctx.fillText('LOCK', px+42, py-28);
-    }
-
-    ctx.restore();
-  }
-
-  let t = 0;
-  function draw(){
-    t += 0.016;
-    if(visualMode === 'EYES') drawEyes();
-    else drawOrb();
-    requestAnimationFrame(draw);
-  }
-
-  loadStatus();
-  loadTelemetry();
-  loadMissions();
-  connect();
-  draw();
-  setCaption('Standing by.');
+  applyVisualModeUI();
+  loadStatus(); loadAudioDevices(); loadSettingsPanel(); loadTelemetry(); loadMissions(); connect();
+  orb.resize(); applyState('IDLE'); requestAnimationFrame(tick);
 })();
 </script>
 </body>
 </html>
-

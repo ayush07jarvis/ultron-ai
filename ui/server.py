@@ -41,6 +41,17 @@ from tools.timeline_tools import register_timeline_tools
 from core.briefing import BriefingManager
 from core.focus_shield import FocusShield
 from tools.briefing_tools import register_briefing_tools
+from memory.contacts import ContactStore
+from tools.contact_tools import register_contact_tools
+from tools.email_tools import register_email_tools
+from tools.call_tools import register_call_tools
+from tools.instagram_tools import register_instagram_tools
+from tools.whatsapp_tools import register_whatsapp_tools
+from core.comms_hub import CommsHub
+from tools.comms_tools import register_comms_tools
+from core.telephony import TelephonyManager
+from core.escalation import CallEscalationManager
+from core.email_watcher import EmailWatcher
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +59,14 @@ logger = logging.getLogger(__name__)
 class UltronRuntime:
     def __init__(self):
         self.settings: Settings = load_settings()
+        try:
+            from core.user_prefs import UserPrefs
+            self.user_prefs = UserPrefs('data/user_prefs.json')
+            self.user_prefs.load()
+            self.user_prefs.apply_to_settings(self.settings)
+        except Exception as e:
+            logger.warning('User prefs load failed (using defaults): %s', e)
+            self.user_prefs = None
         self.bus = EventBus()
         self.state = StateMachine(self.bus)
         self.safety = SafetyGate(self.bus)
@@ -64,13 +83,55 @@ class UltronRuntime:
         register_web_media_tools(self.registry, self.settings)
         register_vision_tools(self.registry, self.settings, privacy=self.privacy)
         register_workspace_tools(self.registry, self.settings)
-        self.productivity = register_productivity_tools(self.registry, self.settings, self.bus, focus_shield=self.focus_shield)
+        self.productivity = register_productivity_tools(self.registry, self.settings, self.bus, focus_shield=self.focus_shield, register_send_email=False)
+        self.contacts = ContactStore(self.settings.memory_db_path)
+        register_contact_tools(self.registry, self.contacts)
+        self.email_hub = register_email_tools(self.registry, self.settings, contacts=self.contacts, bus=self.bus)
         self.agent = Agent(self.settings, self.bus, self.state, self.registry, self.memory, self.safety)
         self.agent.productivity = self.productivity
         self.agent.focus_shield = self.focus_shield
         self.agent.privacy_controller = self.privacy
         self.agent.timeline_store = self.timeline_store
         self.agent.episodic_memory = self.episodic
+        self.agent.contacts = self.contacts
+        self.agent.email_hub = self.email_hub
+        try:
+            self.telephony = TelephonyManager(settings=self.settings, bus=self.bus, agent=self.agent, contacts=self.contacts)
+            self.escalation = CallEscalationManager(settings=self.settings, bus=self.bus, telephony=self.telephony, safety=self.safety)
+            self.safety.set_escalation(self.escalation)
+            register_call_tools(self.registry, self.telephony, contacts=self.contacts, settings=self.settings)
+            self.agent.telephony = self.telephony
+            self.agent.escalation = self.escalation
+        except Exception as e:
+            logger.warning('Telephony init failed (isolated): %s', e)
+            self.telephony = None
+            self.escalation = None
+        try:
+            self.email_watcher = EmailWatcher(email_hub=self.email_hub, bus=self.bus, focus_shield=self.focus_shield, poll_interval_sec=int(getattr(self.settings, 'email_poll_interval_sec', 0) or 0))
+            self.email_watcher.start()
+            self.agent.email_watcher = self.email_watcher
+        except Exception as e:
+            logger.warning('Email watcher init failed (isolated): %s', e)
+            self.email_watcher = None
+        try:
+            self.instagram = register_instagram_tools(self.registry, self.settings, bus=self.bus, contacts=self.contacts)
+            self.agent.instagram = self.instagram
+        except Exception as e:
+            logger.warning('Instagram init failed (isolated): %s', e)
+            self.instagram = None
+        try:
+            self.whatsapp = register_whatsapp_tools(self.registry, self.settings, bus=self.bus, contacts=self.contacts, agent=self.agent)
+            self.agent.whatsapp = self.whatsapp
+        except Exception as e:
+            logger.warning('WhatsApp init failed (isolated): %s', e)
+            self.whatsapp = None
+        try:
+            self.comms_hub = CommsHub(email_hub=getattr(self,'email_hub',None), telephony=getattr(self,'telephony',None), instagram=getattr(self,'instagram',None), whatsapp=getattr(self,'whatsapp',None), contacts=self.contacts, bus=self.bus, settings=self.settings)
+            register_comms_tools(self.registry, self.comms_hub)
+            self.agent.comms_hub = self.comms_hub
+        except Exception as e:
+            logger.warning('Comms hub init failed (isolated): %s', e)
+            self.comms_hub = None
         # Milestone 5
         self.protocol_manager = ProtocolManager('protocols.json', executor=self.agent._execute_tool, registry=self.registry)
         register_protocol_tools(self.registry, self.protocol_manager)
@@ -83,13 +144,14 @@ class UltronRuntime:
         register_watchdog_tools(self.registry, self.bus, focus_shield=self.focus_shield)
         register_rag_tools(self.registry, self.settings)
         self.mcp = None
-        try:
-            self.mcp = MCPClientManager('mcp_servers.json', bus=self.bus)
-            self.mcp.start_and_register(self.registry)
-            self.agent.mcp_manager = self.mcp
-        except Exception as e:
-            self.mcp = None
-            logger.warning('MCP init failed (isolated): %s', e)
+        if getattr(self.settings, 'enable_mcp', False):
+            try:
+                self.mcp = MCPClientManager('mcp_servers.json', bus=self.bus)
+                self.mcp.start_and_register(self.registry)
+                self.agent.mcp_manager = self.mcp
+            except Exception as e:
+                self.mcp = None
+                logger.warning('MCP init failed (isolated): %s', e)
         try:
             self.voiceprint = VoiceprintEngine(
                 mode=self.settings.voiceprint_mode,
@@ -202,6 +264,21 @@ STATIC_DIR = Path(__file__).resolve().parent / 'static'
 async def lifespan(_app: FastAPI):
     import os
     runtime._server_loop = asyncio.get_running_loop()
+    # apply persisted prefs that need runtime-side activation
+    try:
+        desired_privacy = bool(getattr(runtime.settings, 'privacy_mode_default', False))
+        if desired_privacy != runtime.privacy.is_private():
+            await runtime.privacy.set_privacy_mode(desired_privacy, reason='startup_pref')
+    except Exception:
+        pass
+    try:
+        if getattr(runtime, 'focus_shield', None):
+            if bool(getattr(runtime.settings, 'focus_shield_enabled', True)):
+                runtime.focus_shield.enabled = True
+            else:
+                runtime.focus_shield.enabled = False
+    except Exception:
+        pass
     try:
         await runtime.bus.publish('voiceprint_status', runtime.voiceprint.status_payload(None))
     except Exception:
@@ -270,17 +347,46 @@ async def status():
             mcp_status = runtime.mcp.get_status()
     except Exception:
         mcp_status = None
+    prefs = {}
+    try:
+        if getattr(runtime, 'user_prefs', None):
+            prefs = runtime.user_prefs.data
+    except Exception:
+        prefs = {}
     return {
         'state': runtime.state.state.value,
         'assistant': runtime.settings.assistant_name,
         'sfx_volume': runtime.settings.sfx_volume,
         'voice_volume': runtime.settings.voice_volume,
         'fx_enabled': runtime.settings.fx_enabled,
+        'mic_device': runtime.settings.mic_device,
+        'speaker_device': getattr(runtime.settings, 'speaker_device', ''),
         'voiceprint': vp,
         'connectivity': connectivity,
         'privacy_mode': runtime.privacy.is_private(),
         'mcp_status': mcp_status,
         'focus_shield': runtime.focus_shield.status() if getattr(runtime, 'focus_shield', None) else None,
+        'call_active': (runtime.telephony.active_call() if getattr(runtime, 'telephony', None) else None),
+        'settings': {
+            'tts_voice': getattr(runtime.settings, 'voice_name', 'en-US-ChristopherNeural'),
+            'tts_speech_rate': int(getattr(runtime.settings, 'tts_speech_rate', 0) or 0),
+            'fx_enabled': bool(getattr(runtime.settings, 'fx_enabled', False)),
+            'fx_depth': float(getattr(runtime.settings, 'fx_depth', 0.35) or 0.35),
+            'listen_window_seconds': int(getattr(runtime.settings, 'listen_window_seconds', 60) or 60),
+            'voiceprint_mode': str(getattr(runtime.settings, 'voiceprint_mode', 'auto') or 'auto'),
+            'privacy_mode': runtime.privacy.is_private(),
+            'focus_shield_enabled': bool(getattr(runtime.focus_shield, 'enabled', True)) if getattr(runtime, 'focus_shield', None) else bool(getattr(runtime.settings, 'focus_shield_enabled', True)),
+            'daily_briefing_enabled': bool(getattr(getattr(runtime, 'briefing', None), 'enabled', getattr(runtime.settings, 'daily_briefing_enabled', True))),
+            'default_visual_mode': str(getattr(runtime.settings, 'default_visual_mode', prefs.get('default_visual_mode', 'orb')) or 'orb'),
+            'auto_tuck_on_standby': bool(getattr(runtime.settings, 'auto_tuck_on_standby', prefs.get('auto_tuck_on_standby', False))),
+            'call_verify_enabled': bool(getattr(runtime.settings, 'call_verify_enabled', False)),
+            'call_verify_delay_sec': int(getattr(runtime.settings, 'call_verify_delay_sec', 25) or 25),
+            'call_answer_mode': str(getattr(runtime.settings, 'call_answer_mode', 'screen') or 'screen'),
+            'sfx_volume': runtime.settings.sfx_volume,
+            'voice_volume': runtime.settings.voice_volume,
+            'mic_device': runtime.settings.mic_device,
+            'speaker_device': getattr(runtime.settings, 'speaker_device', ''),
+        },
     }
 
 
@@ -331,32 +437,210 @@ async def api_confirm(req: Request):
     body = await req.json()
     req_id = body.get('id')
     approved = bool(body.get('approved'))
-    ok = runtime.safety.resolve(req_id, approved)
+    ok = runtime.safety.resolve(req_id, approved, resolved_via='hud')
     return {'ok': ok, 'id': req_id, 'approved': approved}
+
+
+def _settings_payload() -> dict[str, Any]:
+    return {
+        'sfx_volume': runtime.settings.sfx_volume,
+        'voice_volume': runtime.settings.voice_volume,
+        'fx_enabled': bool(runtime.settings.fx_enabled),
+        'fx_depth': float(getattr(runtime.settings, 'fx_depth', 0.35) or 0.35),
+        'mic_device': runtime.settings.mic_device,
+        'speaker_device': getattr(runtime.settings, 'speaker_device', ''),
+        'tts_voice': getattr(runtime.settings, 'voice_name', 'en-US-ChristopherNeural'),
+        'tts_speech_rate': int(getattr(runtime.settings, 'tts_speech_rate', 0) or 0),
+        'listen_window_seconds': int(getattr(runtime.settings, 'listen_window_seconds', 60) or 60),
+        'voiceprint_mode': str(getattr(runtime.settings, 'voiceprint_mode', 'auto') or 'auto'),
+        'privacy_mode': runtime.privacy.is_private(),
+        'focus_shield_enabled': bool(getattr(runtime.focus_shield, 'enabled', True)) if getattr(runtime, 'focus_shield', None) else bool(getattr(runtime.settings, 'focus_shield_enabled', True)),
+        'daily_briefing_enabled': bool(getattr(getattr(runtime, 'briefing', None), 'enabled', getattr(runtime.settings, 'daily_briefing_enabled', True))),
+        'default_visual_mode': str(getattr(runtime.settings, 'default_visual_mode', 'wake') or 'wake'),
+        'call_verify_enabled': bool(getattr(runtime.settings, 'call_verify_enabled', False)),
+        'call_verify_delay_sec': int(getattr(runtime.settings, 'call_verify_delay_sec', 25) or 25),
+        'call_answer_mode': str(getattr(runtime.settings, 'call_answer_mode', 'screen') or 'screen'),
+        'call_active': bool(getattr(getattr(runtime,'telephony',None),'active_call',False)),
+        'auto_tuck_on_standby': bool(getattr(runtime.settings, 'auto_tuck_on_standby', False)),
+    }
+
+
+def _apply_live_settings(changed: set[str]) -> None:
+    vl = getattr(runtime, '_voice_loop', None)
+    tts = getattr(vl, 'tts', None) if vl else None
+    if tts:
+        if 'voice_volume' in changed:
+            tts.voice_volume = runtime.settings.voice_volume
+        if 'sfx_volume' in changed:
+            tts.sfx_volume = runtime.settings.sfx_volume
+        if 'fx_enabled' in changed:
+            tts.fx_enabled = bool(runtime.settings.fx_enabled)
+        if 'fx_depth' in changed:
+            tts.fx_depth = float(getattr(runtime.settings, 'fx_depth', 0.35) or 0.35)
+        if 'speaker_device' in changed:
+            tts.speaker_device = getattr(runtime.settings, 'speaker_device', '')
+        if 'tts_voice' in changed:
+            tts.voice = getattr(runtime.settings, 'voice_name', tts.voice)
+        if 'tts_speech_rate' in changed:
+            tts.speech_rate = int(getattr(runtime.settings, 'tts_speech_rate', 0) or 0)
+    if vl and getattr(vl, 'listener', None) and 'mic_device' in changed:
+        vl.listener.mic_device = runtime.settings.mic_device
+    if vl and getattr(vl, 'voiceprint', None) and 'voiceprint_mode' in changed:
+        vl.voiceprint.configured_mode = str(getattr(runtime.settings, 'voiceprint_mode', 'auto') or 'auto').strip().lower()
+    if getattr(runtime, 'voiceprint', None) and 'voiceprint_mode' in changed:
+        runtime.voiceprint.configured_mode = str(getattr(runtime.settings, 'voiceprint_mode', 'auto') or 'auto').strip().lower()
+    if getattr(runtime, 'briefing', None) and 'daily_briefing_enabled' in changed:
+        runtime.briefing.enabled = bool(getattr(runtime.settings, 'daily_briefing_enabled', True))
+
+
+@app.get('/api/settings')
+async def api_settings_get():
+    return {'ok': True, **_settings_payload()}
 
 
 @app.post('/api/settings')
 async def api_settings(req: Request):
     body = await req.json()
+    changed: set[str] = set()
     if 'sfx_volume' in body:
         runtime.settings.sfx_volume = max(0.0, min(1.0, float(body['sfx_volume'])))
+        changed.add('sfx_volume')
     if 'voice_volume' in body:
         runtime.settings.voice_volume = max(0.0, min(1.0, float(body['voice_volume'])))
-        # update running tts if present
-        try:
-            if runtime._voice_loop and runtime._voice_loop.tts:
-                runtime._voice_loop.tts.voice_volume = runtime.settings.voice_volume
-        except Exception:
-            pass
+        changed.add('voice_volume')
     if 'fx_enabled' in body:
         runtime.settings.fx_enabled = bool(body['fx_enabled'])
+        changed.add('fx_enabled')
+    if 'fx_depth' in body:
+        runtime.settings.fx_depth = max(0.0, min(1.0, float(body['fx_depth'])))
+        changed.add('fx_depth')
+    if 'mic_device' in body:
+        runtime.settings.mic_device = str(body.get('mic_device') or '').strip()
+        changed.add('mic_device')
+    if 'speaker_device' in body:
+        runtime.settings.speaker_device = str(body.get('speaker_device') or '').strip()
+        changed.add('speaker_device')
+    if 'tts_voice' in body:
+        from core.user_prefs import VOICE_CHOICES
+        v = str(body.get('tts_voice') or '').strip()
+        if v in VOICE_CHOICES:
+            runtime.settings.voice_name = v
+            changed.add('tts_voice')
+    if 'tts_speech_rate' in body:
+        runtime.settings.tts_speech_rate = int(max(-30, min(30, int(body['tts_speech_rate']))))
+        changed.add('tts_speech_rate')
+    if 'listen_window_seconds' in body:
+        runtime.settings.listen_window_seconds = int(max(15, min(120, int(body['listen_window_seconds']))))
+        changed.add('listen_window_seconds')
+    if 'voiceprint_mode' in body:
+        mode = str(body.get('voiceprint_mode') or '').strip().lower()
+        if mode in {'off', 'confirm_only', 'strict', 'auto'}:
+            runtime.settings.voiceprint_mode = mode
+            changed.add('voiceprint_mode')
+    if 'daily_briefing_enabled' in body:
+        runtime.settings.daily_briefing_enabled = bool(body['daily_briefing_enabled'])
+        changed.add('daily_briefing_enabled')
+    if 'auto_tuck_on_standby' in body:
+        runtime.settings.auto_tuck_on_standby = bool(body['auto_tuck_on_standby'])
+        changed.add('auto_tuck_on_standby')
+    if 'default_visual_mode' in body:
+        vm = str(body.get('default_visual_mode') or '').strip().lower()
+        if vm in {'wake', 'orb', 'eyes'}:
+            runtime.settings.default_visual_mode = vm
+            changed.add('default_visual_mode')
+
+    if 'call_verify_enabled' in body:
+        runtime.settings.call_verify_enabled = bool(body['call_verify_enabled'])
+        changed.add('call_verify_enabled')
+    if 'call_verify_delay_sec' in body:
+        runtime.settings.call_verify_delay_sec = int(max(10, min(90, int(body['call_verify_delay_sec']))))
+        changed.add('call_verify_delay_sec')
+    if 'call_answer_mode' in body:
+        cam = str(body.get('call_answer_mode') or '').strip().lower()
+        if cam in {'screen','assistant','voicemail_only'}:
+            runtime.settings.call_answer_mode = cam
+            changed.add('call_answer_mode')
+
+    # privacy/focus shield have side effects + their own events
+    if 'privacy_mode' in body:
+        await runtime.privacy.set_privacy_mode(bool(body['privacy_mode']), reason='settings_drawer')
+        changed.add('privacy_mode')
+    if 'focus_shield_enabled' in body:
+        enabled = bool(body['focus_shield_enabled'])
+        if getattr(runtime, 'focus_shield', None):
+            runtime.focus_shield.enabled = enabled
+            try:
+                await runtime.bus.publish('focus_shield_changed', runtime.focus_shield.status())
+            except Exception:
+                pass
+        runtime.settings.focus_shield_enabled = enabled
+        changed.add('focus_shield_enabled')
+
+    _apply_live_settings(changed)
+
+    # persist non-secret prefs
+    try:
+        if getattr(runtime, 'user_prefs', None):
+            pref_patch = {}
+            for k in ['fx_enabled', 'listen_window_seconds', 'voiceprint_mode', 'privacy_mode', 'focus_shield_enabled',
+                      'daily_briefing_enabled', 'auto_tuck_on_standby', 'default_visual_mode', 'tts_speech_rate', 'fx_depth', 'call_verify_enabled', 'call_verify_delay_sec', 'call_answer_mode']:
+                if k in changed:
+                    if k == 'privacy_mode':
+                        pref_patch[k] = runtime.privacy.is_private()
+                    elif k == 'voiceprint_mode':
+                        pref_patch[k] = getattr(runtime.settings, 'voiceprint_mode', 'auto')
+                    else:
+                        pref_patch[k] = getattr(runtime.settings, k)
+            if 'tts_voice' in changed:
+                pref_patch['tts_voice'] = runtime.settings.voice_name
+            if pref_patch:
+                runtime.user_prefs.update(pref_patch)
+                runtime.user_prefs.apply_to_settings(runtime.settings)
+    except Exception as e:
+        logger.warning('Failed to persist user prefs: %s', e)
+
+    payload = _settings_payload()
+    await runtime.bus.publish('settings_changed', payload)
+    await runtime.bus.publish('settings_updated', {'settings': payload, 'changed': sorted(changed)})
+    return {'ok': True, **payload}
+
+
+@app.get('/api/audio-devices')
+async def api_audio_devices():
+    inputs = []
+    outputs = []
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        for i, d in enumerate(devices):
+            item = {
+                'index': i,
+                'name': d.get('name'),
+                'hostapi': (hostapis[d.get('hostapi', 0)].get('name') if hostapis and d.get('hostapi') is not None and d.get('hostapi') < len(hostapis) else None),
+                'max_input_channels': int(d.get('max_input_channels', 0) or 0),
+                'max_output_channels': int(d.get('max_output_channels', 0) or 0),
+                'default_samplerate': d.get('default_samplerate'),
+            }
+            if item['max_input_channels'] > 0:
+                inputs.append(item)
+            if item['max_output_channels'] > 0:
+                outputs.append(item)
         try:
-            if runtime._voice_loop and runtime._voice_loop.tts:
-                runtime._voice_loop.tts.fx_enabled = runtime.settings.fx_enabled
+            default_in, default_out = sd.default.device
         except Exception:
-            pass
-    await runtime.bus.publish('settings_changed', {'sfx_volume': runtime.settings.sfx_volume, 'voice_volume': runtime.settings.voice_volume, 'fx_enabled': runtime.settings.fx_enabled})
-    return {'ok': True, 'sfx_volume': runtime.settings.sfx_volume, 'voice_volume': runtime.settings.voice_volume, 'fx_enabled': runtime.settings.fx_enabled}
+            default_in, default_out = None, None
+    except Exception as e:
+        return JSONResponse({'ok': False, 'error': str(e), 'inputs': [], 'outputs': []}, status_code=500)
+    return {
+        'ok': True,
+        'inputs': inputs,
+        'outputs': outputs,
+        'default_input': default_in,
+        'default_output': default_out,
+        'selected_mic_device': runtime.settings.mic_device,
+        'selected_speaker_device': getattr(runtime.settings, 'speaker_device', ''),
+    }
 
 
 @app.get('/api/telemetry')
@@ -427,8 +711,185 @@ async def api_focus_shield_set(req: Request):
     return {'ok': True, **st}
 
 
+@app.post('/api/shutdown')
+async def api_shutdown():
+    """Request ULTRON shutdown (used by HUD close button)."""
+    import os, threading
+    def _exit():
+        try:
+            time.sleep(0.2)
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Thread(target=_exit, daemon=True).start()
+    return {'ok': True}
 
 
+
+
+
+
+
+def _twilio_validate(request: Request, form: dict[str, Any]) -> bool:
+    if getattr(runtime.settings, 'comms_dry_run', False):
+        return True
+    telephony = getattr(runtime, 'telephony', None)
+    if telephony is None:
+        return False
+    sig = request.headers.get('X-Twilio-Signature') or request.headers.get('x-twilio-signature')
+    url = str(request.url)
+    base = str(getattr(runtime.settings, 'public_webhook_base_url', '') or '').rstrip('/')
+    if base:
+        from urllib.parse import urlsplit
+        parts = urlsplit(url)
+        url = base + parts.path
+        if parts.query:
+            url = url + '?' + parts.query
+    return telephony.validate_twilio_signature(url, form, sig)
+
+
+@app.post('/webhooks/twilio/inbound')
+async def twilio_inbound(request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Service unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    _call_id, twiml = telephony.handle_inbound(form)
+    return HTMLResponse(content=twiml, media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/inbound/{call_id}/gather')
+async def twilio_inbound_gather(call_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Service unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    return HTMLResponse(content=telephony.handle_inbound_gather(call_id, form), media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/outbound/{call_id}')
+async def twilio_outbound_answer(call_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Service unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    return HTMLResponse(content=telephony.handle_outbound_answer(call_id, form), media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/outbound/{call_id}/gather')
+async def twilio_outbound_gather(call_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Service unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    return HTMLResponse(content=telephony.handle_outbound_gather(call_id, form), media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/status/{call_id}')
+async def twilio_status(call_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return JSONResponse({'ok': False, 'error': 'invalid signature'}, status_code=403)
+    telephony = getattr(runtime, 'telephony', None)
+    if telephony:
+        telephony.handle_status_callback(call_id, form)
+    return {'ok': True}
+
+
+@app.post('/webhooks/twilio/verify/{confirm_id}')
+async def twilio_verify(confirm_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    escalation = getattr(runtime, 'escalation', None)
+    if not escalation:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Verification unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    return HTMLResponse(content=escalation.build_verify_twiml(confirm_id, form), media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/verify/{confirm_id}/gather')
+async def twilio_verify_gather(confirm_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject/></Response>', media_type='application/xml', status_code=403)
+    escalation = getattr(runtime, 'escalation', None)
+    if not escalation:
+        return HTMLResponse(content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Verification unavailable.</Say><Hangup/></Response>', media_type='application/xml')
+    return HTMLResponse(content=escalation.handle_verify_gather(confirm_id, form), media_type='application/xml')
+
+
+@app.post('/webhooks/twilio/verify-status/{confirm_id}')
+async def twilio_verify_status(confirm_id: str, request: Request):
+    form = dict(await request.form())
+    if not _twilio_validate(request, form):
+        return JSONResponse({'ok': False, 'error': 'invalid signature'}, status_code=403)
+    escalation = getattr(runtime, 'escalation', None)
+    if escalation:
+        escalation.handle_verify_status(confirm_id, form)
+    return {'ok': True}
+
+
+@app.get('/api/calls')
+async def list_calls(limit: int = 20):
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return {'ok': False, 'error': 'telephony unavailable', 'calls': []}
+    return telephony.list_recent_calls(limit=limit)
+
+
+@app.get('/api/calls/{call_id}')
+async def get_call(call_id: str):
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return {'ok': False, 'error': 'telephony unavailable'}
+    return telephony.get_call_transcript(call_id)
+
+
+
+@app.get('/webhooks/whatsapp')
+async def whatsapp_verify(request: Request):
+    wa = getattr(runtime, 'whatsapp', None)
+    if not wa:
+        return JSONResponse({'ok': False, 'error': 'whatsapp not configured'}, status_code=503)
+    ok, resp = wa.verify_webhook(dict(request.query_params))
+    if ok:
+        return HTMLResponse(content=resp, media_type='text/plain')
+    return JSONResponse({'ok': False, 'error': resp}, status_code=403)
+
+
+@app.post('/webhooks/whatsapp')
+async def whatsapp_receive(request: Request):
+    wa = getattr(runtime, 'whatsapp', None)
+    if not wa:
+        return JSONResponse({'ok': False, 'error': 'whatsapp not configured'}, status_code=503)
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    result = wa.handle_webhook(payload if isinstance(payload, dict) else {})
+    return result
+
+
+
+@app.post('/api/calls/hangup')
+async def api_calls_hangup(request: Request):
+    telephony = getattr(runtime, 'telephony', None)
+    if not telephony:
+        return JSONResponse({'ok': False, 'error': 'telephony unavailable'}, status_code=503)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    call_id = str((body or {}).get('call_id') or '')
+    return telephony.hangup_call(call_id)
 
 def create_app() -> FastAPI:
     return app

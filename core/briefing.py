@@ -15,13 +15,14 @@ logger = logging.getLogger(__name__)
 
 class BriefingManager:
     def __init__(self, db_path: str | Path, bus: EventBus | None = None, enabled: bool = True,
-                 reminder_provider=None, mission_store=None):
+                 reminder_provider=None, mission_store=None, comms_provider=None):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.bus = bus
         self.enabled = bool(enabled)
         self.reminder_provider = reminder_provider  # callable -> list[dict]
         self.mission_store = mission_store
+        self.comms_provider = comms_provider  # callable -> dict
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -110,6 +111,12 @@ class BriefingManager:
         health = self._system_health()
         missions = self._mission_summary()
         reminders = self._reminders()
+        comms = {}
+        if self.comms_provider:
+            try:
+                comms = self.comms_provider() or {}
+            except Exception:
+                comms = {}
         parts = []
         # greeting/time
         now = datetime.now()
@@ -130,6 +137,10 @@ class BriefingManager:
             parts.append(f"{len(done)} mission{'s' if len(done)!=1 else ''} completed recently.")
         if not paused and not done:
             parts.append("No mission updates.")
+        # comms highlights (M18)
+        comms_spoken = (comms or {}).get('spoken') if isinstance(comms, dict) else None
+        if comms_spoken and comms_spoken != 'No new messages across configured channels.':
+            parts.append(f"Comms: {comms_spoken}")
         # health
         if 'error' not in health:
             cpu = health.get('cpu_percent')
@@ -151,6 +162,7 @@ class BriefingManager:
             'reminders': reminders,
             'missions': missions,
             'system_health': health,
+            'comms': comms,
         }
 
     def _greeting(self, hour: int) -> str:

@@ -2,7 +2,7 @@
 
 Local JARVIS-style voice + vision + desktop automation assistant (Python 3.11+, Windows-first).
 
-## Milestones implemented (M1–M13)
+## Milestones implemented (M1–M14)–M13)
 - **M1:** Core engine, config, event bus, state machine, SQLite memory, fast local intent lane, LLM tool loop, text mode
 - **M2:** Voice pipeline (wake word transcript trigger, Ctrl+Shift+Space PTT, VAD+STT, barge-in, 60s active window, Edge-TTS streaming, SFX/voice volume, optional Ultron DSP, Windows audio ducking)
 - **M3:** Desktop tools, screen vision, workspace sandbox + soft-delete, productivity timers/reminders/email, 3-tier safety gate
@@ -16,6 +16,7 @@ Local JARVIS-style voice + vision + desktop automation assistant (Python 3.11+, 
 - **M11:** Privacy-first activity timeline (local SQLite, retention, sensitive-app blocklist) + episodic memory + privacy mode
 - **M12:** Voice Skill/Protocol Forge (create/update/delete validated protocols), self-healing MCP supervisor, smart daily briefing
 - **M13:** Ambient Focus Shield (DND/fullscreen/call detection + catch-up digest), optional system tray controls, standalone eval harness
+- **M14:** System Doctor diagnostics, live HUD [S] SETTINGS drawer (persisted non-secret runtime prefs), silent Windows launcher + Startup auto-start scripts
 
 ## Setup
 ```powershell
@@ -51,9 +52,31 @@ python main.py --browser --tray
 
 # Enroll voiceprint (4 phrases, local only)
 python main.py --enroll-voice
+
+# System Doctor diagnostics (no secrets printed)
+python main.py --doctor
 ```
 
 HUD URL (browser mode): `http://127.0.0.1:8765`
+
+## HUD Settings (`[S] SETTINGS`)
+- Open the HUD and click **`[S] SETTINGS`** for live runtime preferences (saved to `data/user_prefs.json`, non-secret; `.env` is never modified).
+- Voice & Audio: TTS voice (`en-US-ChristopherNeural`, `en-GB-RyanNeural`, `en-US-GuyNeural`, `en-US-AriaNeural`), speech rate, Ultron DSP FX + depth, listen window (15–120s), mic/speaker device.
+- Security & Focus: voiceprint mode (`off` / `confirm_only` / `strict`), Privacy Mode, Focus Shield, Daily Briefing.
+- HUD Behavior: default visual mode (`wake` / `orb` / `eyes`) and Auto-Tuck on standby.
+- `wake` mode shows the Orb at 15fps in IDLE, then ignites Ultron Eyes on wake/active states and seals back on standby.
+
+## Windows silent auto-start (`scripts/`)
+```powershell
+# Silent launcher (no console window). Uses .venv\Scripts\pythonw.exe when present, else pythonw.exe.
+wscript.exe .\scripts\launch_ultron.vbs
+
+# Install current-user Startup shortcut (no admin)
+powershell -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1
+
+# Remove Startup shortcut
+powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_autostart.ps1
+```
 
 ## Voice controls
 - Wake word: `ultron` (transcript-based; includes common STT mishearing aliases)
@@ -159,3 +182,39 @@ python tests/eval_ultron.py
 - MCP servers are configured in `mcp_servers.json` (empty by default).
 - Voice protocols are configured in `protocols.json`.
 - Local activity/episodic/telemetry data stays in local SQLite (`./data/ultron.db`).
+
+
+## Omnichannel Comms (Milestones 15-18)
+
+All comms channels are optional and fail gracefully when unconfigured. Use `COMMS_DRY_RUN=true` to test safely (no real sends/calls).
+
+### Email (Gmail App Password / IMAP+SMTP)
+1. Enable 2-Step Verification on the Google account.
+2. Create a Google **App Password** (Mail) and use it as `IMAP_PASSWORD` / `SMTP_PASSWORD` (do not use your real Google password).
+3. Set in `.env`:
+   - `IMAP_HOST=imap.gmail.com`, `IMAP_PORT=993`, `IMAP_USER=you@gmail.com`, `IMAP_PASSWORD=<app password>`
+   - `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=you@gmail.com`, `SMTP_PASSWORD=<app password>`, `SMTP_FROM=you@gmail.com`
+4. Optional VIP polling: `EMAIL_POLL_INTERVAL_SEC=120` (0 disables).
+
+### Twilio Voice + Call-Me-To-Verify
+1. Create a Twilio account and a voice-capable phone number.
+2. Expose local ULTRON webhooks publicly (Twilio must reach them): `ngrok http 8765` or Cloudflare Tunnel.
+3. Set in `.env`: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `OWNER_PHONE_NUMBER`, `PUBLIC_WEBHOOK_BASE_URL=https://<your-tunnel>`, `ULTRON_VERIFY_PIN`.
+4. Configure Twilio Voice webhook (incoming call) to `POST {PUBLIC_WEBHOOK_BASE_URL}/webhooks/twilio/inbound`.
+5. Enable escalation: `CALL_VERIFY_ENABLED=true`, `CALL_VERIFY_DELAY_SEC=25`, `AWAY_IDLE_SEC=120`.
+6. On verify calls, ULTRON requires PIN approval (DTMF `1` + PIN, or speech "approve <PIN>") and rejects voicemail (AMD) / wrong PIN / timeout.
+
+### Meta Instagram (Official Graph API only)
+1. Use an Instagram Business/Creator account connected to a Meta app with Instagram Graph permissions.
+2. Generate a token and set `IG_ACCESS_TOKEN` and `IG_USER_ID` (and `IG_GRAPH_VERSION` if needed).
+3. ULTRON uses only the official Graph API (no password-scraping libs). Posting requires a public image URL.
+
+### WhatsApp Cloud API (optional)
+1. Configure Meta WhatsApp Cloud API and set `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`.
+2. Point webhook to `GET/POST {PUBLIC_WEBHOOK_BASE_URL}/webhooks/whatsapp`.
+3. Only `OWNER_PHONE_NUMBER` can chat with ULTRON over WhatsApp; other inbound messages are logged.
+
+### HUD / Doctor
+- `[S] SETTINGS` includes Call-Me-To-Verify toggle, delay, and inbound call mode.
+- HUD shows a `CALL ACTIVE` pill with Hang Up when a call is active.
+- `python main.py --doctor` checks Email/Twilio/Instagram/WhatsApp config reachability (WARN/NOT CONFIGURED, non-fatal; no secrets printed).

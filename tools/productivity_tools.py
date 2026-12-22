@@ -101,12 +101,13 @@ class ProductivityManager:
         return {'ok': True, 'to': to, 'subject': subject}
 
 
-def register_productivity_tools(registry: ToolRegistry, settings: Settings, bus: EventBus | None = None, focus_shield=None) -> ProductivityManager:
+def register_productivity_tools(registry: ToolRegistry, settings: Settings, bus: EventBus | None = None, focus_shield=None, register_send_email: bool = True) -> ProductivityManager:
     pm = ProductivityManager(settings, bus, focus_shield=focus_shield)
 
     registry.register(Tool(name='set_timer', description='Set a background timer in seconds.', parameters={'type':'object','properties':{'seconds':{'type':'integer','minimum':1},'label':{'type':'string','default':'Timer'}},'required':['seconds'],'additionalProperties':False}, handler=pm.set_timer, tier=1))
     registry.register(Tool(name='cancel_all_timers', description='Cancel all active timers.', parameters={'type':'object','properties':{},'additionalProperties':False}, handler=pm.cancel_all_timers, tier=1))
     registry.register(Tool(name='add_reminder', description='Add a reminder note.', parameters={'type':'object','properties':{'text':{'type':'string'},'when':{'type':'string','default':''}},'required':['text'],'additionalProperties':False}, handler=pm.add_reminder, tier=1))
     registry.register(Tool(name='list_reminders', description='List reminders.', parameters={'type':'object','properties':{},'additionalProperties':False}, handler=pm.list_reminders, tier=1))
-    registry.register(Tool(name='send_email', description='Send an email via configured SMTP (Tier 2 confirmation required).', parameters={'type':'object','properties':{'to':{'type':'string'},'subject':{'type':'string'},'body':{'type':'string'}},'required':['to','subject','body'],'additionalProperties':False}, handler=pm.send_email, tier=2))
+    if register_send_email:
+        registry.register(Tool(name='send_email', description='Send an email via configured SMTP (Tier 2 confirmation required).', parameters={'type':'object','properties':{'to':{'type':'string'},'subject':{'type':'string'},'body':{'type':'string'}},'required':['to','subject','body'],'additionalProperties':False}, handler=pm.send_email, tier=2))
     return pm
