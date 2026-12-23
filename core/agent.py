@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -27,6 +28,127 @@ class AgentResponse:
 
 
 class Agent:
+    supports_streaming = True
+
+    # Compact always-on tool set (only schemas sent to the LLM per request).
+    _BASE_TOOLS = ('web_search', 'fetch_webpage', 'get_comms_digest', 'remember_fact', 'recall_facts')
+    _SYNONYMS = {
+        'time': ('time', 'current', 'date'),
+        'clock': ('time', 'current'),
+        'date': ('date', 'time'),
+        'day': ('date', 'day', 'time'),
+        'today': ('date', 'day', 'time'),
+        'computer': ('system', 'stats', 'cpu', 'ram', 'disk', 'usage'),
+        'pc': ('system', 'stats', 'cpu', 'ram', 'disk', 'usage'),
+        'laptop': ('system', 'stats', 'cpu', 'ram', 'usage'),
+        'machine': ('system', 'stats', 'cpu', 'ram', 'disk', 'usage'),
+        'system': ('system', 'stats', 'cpu', 'ram', 'disk', 'process'),
+        'cpu': ('system', 'stats', 'cpu'),
+        'ram': ('system', 'stats', 'ram'),
+        'memory': ('system', 'stats', 'ram', 'fact', 'remember'),
+        'disk': ('system', 'stats', 'disk'),
+        'performance': ('system', 'stats', 'cpu', 'ram'),
+        'volume': ('volume', 'sound'),
+        'sound': ('volume', 'sound'),
+        'audio': ('volume', 'sound'),
+        'loud': ('volume',),
+        'quiet': ('volume',),
+        'mute': ('volume',),
+        'brightness': ('brightness', 'screen'),
+        'dim': ('brightness',),
+        'open': ('open', 'application', 'folder'),
+        'launch': ('launch', 'open', 'application'),
+        'start': ('open', 'start', 'application', 'protocol'),
+        'close': ('close', 'process', 'delete', 'cancel'),
+        'kill': ('close', 'process', 'terminate'),
+        'terminate': ('close', 'process', 'terminate'),
+        'quit': ('close', 'process'),
+        'minimize': ('minimize', 'window'),
+        'maximize': ('focus', 'window'),
+        'focus': ('focus', 'window', 'focus_shield', 'report'),
+        'switch': ('focus', 'window'),
+        'app': ('application', 'app'),
+        'apps': ('application', 'app', 'running'),
+        'application': ('application', 'app'),
+        'program': ('application', 'app'),
+        'clipboard': ('clipboard',),
+        'copy': ('clipboard',),
+        'paste': ('clipboard',),
+        'file': ('file', 'files', 'workspace', 'folder'),
+        'files': ('file', 'files', 'workspace', 'folder'),
+        'folder': ('folder', 'files', 'workspace'),
+        'directory': ('folder', 'files', 'workspace'),
+        'document': ('file', 'workspace', 'read'),
+        'remember': ('remember', 'fact', 'facts'),
+        'recall': ('recall', 'fact', 'facts'),
+        'forget': ('forget', 'fact', 'facts', 'delete'),
+        'email': ('email', 'emails', 'inbox', 'mail', 'reply', 'send'),
+        'emails': ('email', 'emails', 'inbox', 'mail', 'reply', 'send'),
+        'mail': ('email', 'emails', 'inbox', 'mail', 'reply', 'send'),
+        'inbox': ('email', 'emails', 'inbox', 'summarize'),
+        'reply': ('reply', 'email', 'message', 'contact'),
+        'contact': ('contact', 'contacts', 'recipient'),
+        'contacts': ('contact', 'contacts', 'recipient'),
+        'person': ('contact', 'contacts', 'recipient'),
+        'recipient': ('contact', 'contacts', 'recipient'),
+        'call': ('call', 'calls', 'phone', 'dial'),
+        'calls': ('call', 'calls', 'phone'),
+        'phone': ('call', 'calls', 'phone', 'dial'),
+        'dial': ('call', 'phone', 'dial'),
+        'hangup': ('hangup', 'calls', 'phone'),
+        'whatsapp': ('whatsapp', 'message', 'send'),
+        'text': ('message', 'send', 'whatsapp'),
+        'message': ('message', 'send', 'email', 'comms'),
+        'messages': ('message', 'messages', 'email', 'comms'),
+        'instagram': ('instagram', 'post', 'comment', 'message'),
+        'ig': ('instagram', 'post', 'comment'),
+        'post': ('post', 'instagram', 'publish'),
+        'comment': ('comment', 'instagram', 'reply'),
+        'timer': ('timer', 'timers'),
+        'reminder': ('reminder', 'reminders'),
+        'reminders': ('reminder', 'reminders'),
+        'alarm': ('timer', 'reminder'),
+        'remind': ('reminder', 'reminders'),
+        'briefing': ('briefing', 'daily', 'digest'),
+        'brief': ('briefing', 'digest'),
+        'morning': ('briefing', 'daily'),
+        'digest': ('digest', 'comms', 'briefing'),
+        'summary': ('summarize', 'summary', 'digest', 'briefing'),
+        'activity': ('activity', 'timeline', 'focus', 'report'),
+        'timeline': ('activity', 'timeline'),
+        'privacy': ('privacy',),
+        'private': ('privacy',),
+        'protocol': ('protocol', 'protocols'),
+        'protocols': ('protocol', 'protocols'),
+        'routine': ('protocol', 'protocols'),
+        'mission': ('mission', 'missions', 'plan'),
+        'missions': ('mission', 'missions'),
+        'task': ('mission', 'missions', 'plan'),
+        'screenshot': ('screenshot', 'screen', 'see'),
+        'screen': ('screenshot', 'screen', 'see'),
+        'see': ('see', 'screen', 'screenshot'),
+        'look': ('look', 'see', 'screen', 'screenshot'),
+        'vision': ('vision', 'see', 'screenshot'),
+        'describe': ('describe', 'screen', 'screenshot'),
+        'web': ('web', 'webpage', 'search'),
+        'website': ('website', 'webpage', 'browser', 'fetch'),
+        'webpage': ('webpage', 'fetch', 'browser'),
+        'browser': ('browser', 'webpage', 'navigate', 'tabs'),
+        'youtube': ('youtube', 'play'),
+        'spotify': ('spotify', 'music', 'play'),
+        'music': ('spotify', 'music', 'play'),
+        'play': ('play', 'youtube', 'spotify'),
+        'weather': ('web', 'search'),
+        'research': ('search', 'webpage', 'fetch'),
+        'process': ('process', 'running', 'close'),
+        'processes': ('process', 'running', 'close'),
+        'workspace': ('workspace', 'index', 'query', 'files'),
+        'watch': ('watch', 'threshold', 'exit'),
+        'monitor': ('watch', 'threshold', 'exit'),
+    }
+    _BROWSER_INTENT = {'browser', 'website', 'webpage', 'url', 'tab', 'tabs', 'click', 'navigate',
+                       'playwright', 'scroll', 'form', 'selector', 'button', 'link', 'links', 'dom'}
+
     def __init__(self, settings: Settings, bus: EventBus, state: StateMachine, registry: ToolRegistry, memory: MemoryStore, safety: SafetyGate | None = None):
         self.settings = settings
         self.bus = bus
@@ -45,6 +167,7 @@ class Agent:
         self._last_recovery_check = 0.0
         self.last_telemetry_id: int | None = None
         self.last_stt_ms: float = 0.0
+        self._recent_tool_names: list[str] = []
 
     def _llm_timeout(self) -> float:
         try:
@@ -79,18 +202,99 @@ class Agent:
             from openai import OpenAI
             base = (getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').rstrip('/')
             # Ollama OpenAI-compatible endpoint
-            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': self._llm_timeout(), 'max_retries': 0}
+            kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': self._ollama_timeout(), 'max_retries': 0}
             self._ollama_client = OpenAI(**kwargs)
             return self._ollama_client
         except Exception as e:
             logger.warning('Ollama client unavailable: %s', e)
             return None
 
+    def _ollama_timeout(self) -> float:
+        try:
+            return max(3.0, min(self._llm_timeout(), float(getattr(self.settings, 'ollama_timeout_seconds', 6.0) or 6.0)))
+        except Exception:
+            return 6.0
+
+    @staticmethod
+    def _tokens(text: str) -> list[str]:
+        return [w for w in re.findall(r'[a-z0-9]+', (text or '').lower()) if len(w) > 2]
+
+    def _remember_tool(self, name: str) -> None:
+        try:
+            if name in self._recent_tool_names:
+                self._recent_tool_names.remove(name)
+            self._recent_tool_names.append(name)
+            self._recent_tool_names = self._recent_tool_names[-3:]
+        except Exception:
+            pass
+
+    def _select_tool_schemas(self, text: str) -> list[dict[str, Any]]:
+        """Pick a small relevant slice of tool schemas to keep LLM latency low.
+
+        Sending every registered schema (100+ tools / ~12k tokens, mostly MCP browser helpers)
+        on every turn adds significant latency and rate-limit pressure. We send a compact base
+        set plus tools whose name/description matches the request.
+        """
+        tools = self.registry.list_tools()
+        if not tools:
+            return []
+        by_name = {t.name: t for t in tools}
+        raw_tokens = set(self._tokens(text))
+        expanded = set(raw_tokens)
+        for w in list(raw_tokens):
+            expanded.update(self._SYNONYMS.get(w, ()))
+        # light stemming for common plurals/gerunds
+        for w in list(raw_tokens):
+            if w.endswith('s') and len(w) > 3:
+                expanded.add(w[:-1]); expanded.update(self._SYNONYMS.get(w[:-1], ()))
+            if w.endswith('ing') and len(w) > 5:
+                expanded.add(w[:-3]); expanded.update(self._SYNONYMS.get(w[:-3], ()))
+        browser_intent = bool(raw_tokens & self._BROWSER_INTENT)
+        lowered = (text or '').lower()
+        scored: list[tuple[int, str, Any]] = []
+        for t in tools:
+            source = str(getattr(t, 'source', '') or '')
+            if source.startswith('mcp:') and not browser_intent:
+                continue
+            name_tokens = set(self._tokens(t.name.replace('_', ' ')))
+            desc_tokens = set(self._tokens(getattr(t, 'description', '') or ''))
+            score = 4 * len(name_tokens & expanded) + len(desc_tokens & expanded)
+            if t.name.lower() in lowered:
+                score += 10
+            # exact word matches inside joined tool name / description are strong signals
+            if any(w in name_tokens for w in raw_tokens):
+                score += 2
+            if score > 0:
+                scored.append((score, t.name, t))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        chosen: list[Any] = []
+        chosen_names: set[str] = set()
+
+        def _add(name: str) -> None:
+            if name in chosen_names:
+                return
+            t = by_name.get(name)
+            if t is not None:
+                chosen_names.add(name)
+                chosen.append(t)
+
+        for name in self._BASE_TOOLS:
+            _add(name)
+        for name in self._recent_tool_names:
+            _add(name)
+        for _score, _name, t in scored[:8]:
+            _add(t.name)
+        chosen = chosen[:14]
+        if not chosen and tools:
+            chosen = tools[:12]
+        return [t.schema() for t in chosen]
+
     async def _maybe_recover_connectivity(self) -> None:
         if not self.connectivity.is_offline():
             return
         now = time.time()
-        if now - self._last_recovery_check < 20:
+        # Re-check quickly so a single transient cloud error never pins us to slow local fallback.
+        if now - self._last_recovery_check < 1.0:
             return
         self._last_recovery_check = now
         await self.connectivity.check()
@@ -323,18 +527,55 @@ class Agent:
         except Exception:
             return 384
 
-    async def _run_llm_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
+    @staticmethod
+    def _extract_sentences(buf: str, *, flush: bool = False) -> tuple[list[str], str]:
+        """Split complete spoken sentences out of a streaming buffer."""
+        out: list[str] = []
+        rest = buf or ''
+        while True:
+            m = re.search(r'[.!?](?:\s+|$)', rest)
+            if not m:
+                break
+            chunk = rest[:m.end()].strip()
+            if chunk:
+                out.append(chunk)
+            rest = rest[m.end():]
+        if flush:
+            tail = rest.strip()
+            if tail:
+                out.append(tail)
+            rest = ''
+        elif len(rest) > 180:
+            idx = max(rest.rfind(', '), rest.rfind('; '))
+            if idx > 40:
+                out.append(rest[:idx + 1].strip())
+                rest = rest[idx + 1:].lstrip()
+        return out, rest
+
+    async def _emit_sentence(self, on_sentence, sentence: str) -> None:
+        if not on_sentence or not sentence or not sentence.strip():
+            return
+        try:
+            r = on_sentence(sentence.strip())
+            if hasattr(r, '__await__'):
+                await r
+        except Exception as e:
+            logger.debug('on_sentence callback failed: %s', e)
+
+    async def _run_llm_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str,
+                            tools: list[dict[str, Any]] | None = None, on_sentence=None) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
         tool_calls_made: list[dict[str, Any]] = []
         tool_exec_ms = 0.0
         llm_ttft_ms = 0.0
         tool_errors = 0
         max_tokens = self._llm_max_tokens()
+        tools = self.registry.schemas() if tools is None else tools
         for i in range(5):
             t0 = time.perf_counter()
             resp = client.chat.completions.create(
                 model=model,
                 messages=messages,
-                tools=self.registry.schemas(),
+                tools=tools,
                 tool_choice='auto',
                 temperature=0.3,
                 max_tokens=max_tokens,
@@ -346,7 +587,10 @@ class Agent:
                 messages.append({'role': 'assistant', 'content': msg.content or '', 'tool_calls': [tc.model_dump() for tc in msg.tool_calls]})
                 for tc in msg.tool_calls:
                     name = tc.function.name
-                    args = json.loads(tc.function.arguments or '{}')
+                    try:
+                        args = json.loads(tc.function.arguments or '{}')
+                    except Exception:
+                        args = {}
                     await self.bus.publish('tool_started', {'name': name, 'args': args})
                     t_tool = time.perf_counter()
                     try:
@@ -356,6 +600,7 @@ class Agent:
                     tool_exec_ms += (time.perf_counter() - t_tool) * 1000
                     if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
                         tool_errors += 1
+                    self._remember_tool(name)
                     tool_calls_made.append({'name': name, 'args': args, 'result': result})
                     await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
                     messages.append({'role': 'tool', 'tool_call_id': tc.id, 'content': json.dumps(result, ensure_ascii=False)})
@@ -370,10 +615,151 @@ class Agent:
                     messages.append({'role': 'user', 'content': 'Reply with a short plain-text answer only.'})
                     continue
                 raise RuntimeError(f'LLM returned empty content (finish_reason={finish_reason})')
+            if on_sentence:
+                for part in [p.strip() for p in re.split(r'(?<=[.!?])\s+', content) if p.strip()]:
+                    await self._emit_sentence(on_sentence, part)
             return content, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
         return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
 
-    async def handle_text(self, text: str) -> AgentResponse:
+    async def _run_llm_stream_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str,
+                                   tools: list[dict[str, Any]], on_sentence) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
+        tool_calls_made: list[dict[str, Any]] = []
+        tool_exec_ms = 0.0
+        llm_ttft_ms = 0.0
+        tool_errors = 0
+        max_tokens = self._llm_max_tokens()
+        for i in range(5):
+            t0 = time.perf_counter()
+            content_parts: list[str] = []
+            pending = ''
+            tc_acc: dict[int, dict[str, str]] = {}
+            emitted_any = False
+            finish_reason = None
+            got_chunk = False
+            try:
+                stream = client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    tools=tools,
+                    tool_choice='auto',
+                    temperature=0.3,
+                    max_tokens=max_tokens,
+                    stream=True,
+                )
+                for chunk in stream:
+                    if not getattr(chunk, 'choices', None):
+                        continue
+                    if not got_chunk:
+                        got_chunk = True
+                        if i == 0:
+                            llm_ttft_ms = (time.perf_counter() - t0) * 1000
+                    choice = chunk.choices[0]
+                    if getattr(choice, 'finish_reason', None):
+                        finish_reason = choice.finish_reason
+                    delta = getattr(choice, 'delta', None)
+                    if delta is None:
+                        continue
+                    piece = getattr(delta, 'content', None)
+                    if piece:
+                        if i == 0 and llm_ttft_ms == 0.0:
+                            llm_ttft_ms = (time.perf_counter() - t0) * 1000
+                        content_parts.append(piece)
+                        pending += piece
+                        sentences, pending = self._extract_sentences(pending, flush=False)
+                        for s in sentences:
+                            emitted_any = True
+                            await self._emit_sentence(on_sentence, s)
+                    for tc in (getattr(delta, 'tool_calls', None) or []):
+                        idx_raw = getattr(tc, 'index', None)
+                        tc_id = getattr(tc, 'id', None)
+                        if idx_raw is not None:
+                            idx = int(idx_raw)
+                        elif tc_id:
+                            existing = next((k for k, v in tc_acc.items() if v.get('id') == str(tc_id)), None)
+                            idx = existing if existing is not None else ((max(tc_acc) + 1) if tc_acc else 0)
+                        else:
+                            idx = max(tc_acc) if tc_acc else 0
+                        slot = tc_acc.setdefault(idx, {'id': '', 'name': '', 'arguments': '', 'extra_content': None})
+                        if tc_id:
+                            slot['id'] = str(tc_id)
+                        try:
+                            tc_extra = tc.model_dump().get('extra_content')
+                        except Exception:
+                            tc_extra = getattr(tc, 'extra_content', None)
+                        if tc_extra:
+                            slot['extra_content'] = tc_extra
+                        fn = getattr(tc, 'function', None)
+                        if fn is not None:
+                            if getattr(fn, 'name', None):
+                                slot['name'] += str(fn.name)
+                            if getattr(fn, 'arguments', None):
+                                slot['arguments'] += str(fn.arguments)
+            except Exception as e:
+                if not emitted_any and not content_parts and not tc_acc:
+                    logger.warning('Streaming LLM call failed (%s); retrying non-streaming.', e)
+                    return await self._run_llm_loop(
+                        client=client, model=model, messages=list(messages), route=route,
+                        tools=tools, on_sentence=on_sentence,
+                    )
+                raise
+
+            if tc_acc:
+                calls = []
+                for idx in sorted(tc_acc):
+                    slot = tc_acc[idx]
+                    if not slot.get('name'):
+                        continue
+                    raw_args = slot.get('arguments') or '{}'
+                    try:
+                        args = json.loads(raw_args)
+                    except Exception:
+                        args = {}
+                    call_id = slot.get('id') or f'call_{i}_{idx}'
+                    entry = {'id': call_id, 'type': 'function',
+                             'function': {'name': slot['name'], 'arguments': raw_args}}
+                    if slot.get('extra_content'):
+                        entry['extra_content'] = slot['extra_content']
+                    calls.append(entry)
+                    # execute sequentially below after storing normalized args
+                if calls:
+                    messages.append({'role': 'assistant', 'content': ''.join(content_parts) or '', 'tool_calls': calls})
+                    for c in calls:
+                        name = c['function']['name']
+                        try:
+                            args = json.loads(c['function']['arguments'] or '{}')
+                        except Exception:
+                            args = {}
+                        await self.bus.publish('tool_started', {'name': name, 'args': args})
+                        t_tool = time.perf_counter()
+                        try:
+                            result = await self._execute_tool(name, args)
+                        except Exception as e:
+                            result = {'error': str(e)}
+                        tool_exec_ms += (time.perf_counter() - t_tool) * 1000
+                        if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
+                            tool_errors += 1
+                        self._remember_tool(name)
+                        tool_calls_made.append({'name': name, 'args': args, 'result': result})
+                        await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
+                        messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
+                    continue
+
+            content = ''.join(content_parts).strip()
+            if not content:
+                if i < 4:
+                    messages.append({'role': 'assistant', 'content': ''})
+                    messages.append({'role': 'user', 'content': 'Reply with a short plain-text answer only.'})
+                    continue
+                raise RuntimeError(f'LLM returned empty content (finish_reason={finish_reason})')
+            tail = pending.strip()
+            if tail:
+                await self._emit_sentence(on_sentence, tail)
+            elif on_sentence and not emitted_any:
+                await self._emit_sentence(on_sentence, content)
+            return content, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
+        return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
+
+    async def handle_text(self, text: str, on_sentence=None) -> AgentResponse:
         started = time.perf_counter()
         text = (text or '').strip()
         if not text:
@@ -399,6 +785,18 @@ class Agent:
             messages.append({'role': turn['role'], 'content': turn['content']})
         messages.append({'role': 'user', 'content': text})
 
+        selected_tools = self._select_tool_schemas(text)
+
+        async def _run_round(client, model, route):
+            if on_sentence is not None:
+                return await self._run_llm_stream_loop(
+                    client=client, model=model, messages=list(messages), route=route,
+                    tools=selected_tools, on_sentence=on_sentence,
+                )
+            return await self._run_llm_loop(
+                client=client, model=model, messages=list(messages), route=route, tools=selected_tools,
+            )
+
         tool_calls_made: list[dict[str, Any]] = []
         route = 'cloud'
         llm_ttft_ms = 0.0
@@ -411,8 +809,8 @@ class Agent:
 
         if client is not None:
             try:
-                final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await self._run_llm_loop(
-                    client=client, model=self.settings.llm_model, messages=list(messages), route='cloud')
+                final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(
+                    client, self.settings.llm_model, 'cloud')
                 route = 'cloud'
                 await self.connectivity.mark_online('cloud_ok')
                 self.memory.log_turn('user', text)
@@ -422,7 +820,7 @@ class Agent:
                 total_ms = (time.perf_counter() - started) * 1000
                 self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
                                        total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
-                                       meta={'tool_count': len(tool_calls_made)})
+                                       meta={'tool_count': len(tool_calls_made), 'tool_schemas': len(selected_tools)})
                 return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
             except Exception as e:
                 cloud_err = e
@@ -435,8 +833,8 @@ class Agent:
             ollama = self._ensure_ollama_client()
             if ollama is not None:
                 try:
-                    final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await self._run_llm_loop(
-                        client=ollama, model=getattr(self.settings, 'ollama_model', 'llama3.2') or 'llama3.2', messages=list(messages), route='offline_ollama')
+                    final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(
+                        ollama, getattr(self.settings, 'ollama_model', 'llama3.2') or 'llama3.2', 'offline_ollama')
                     route = 'offline_ollama'
                     self.memory.log_turn('user', text)
                     self.memory.log_turn('assistant', final)
@@ -445,7 +843,8 @@ class Agent:
                     total_ms = (time.perf_counter() - started) * 1000
                     self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
                                            total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
-                                           meta={'tool_count': len(tool_calls_made), 'cloud_error': str(cloud_err) if cloud_err else ''})
+                                           meta={'tool_count': len(tool_calls_made), 'cloud_error': str(cloud_err) if cloud_err else '',
+                                                 'tool_schemas': len(selected_tools)})
                     return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
                 except Exception as e:
                     logger.warning('Ollama failover failed: %s', e)

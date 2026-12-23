@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import logging
+import os
 import queue
 import time
 from dataclasses import dataclass
@@ -54,7 +55,11 @@ class SpeechListener:
         if self._whisper is None:
             from faster_whisper import WhisperModel
             logger.info('Loading Whisper model %s...', self.stt_model_name)
-            self._whisper = WhisperModel(self.stt_model_name, device='cpu', compute_type='int8')
+            threads = max(2, min(8, (os.cpu_count() or 4)))
+            try:
+                self._whisper = WhisperModel(self.stt_model_name, device='cpu', compute_type='int8', cpu_threads=threads, num_workers=1)
+            except TypeError:
+                self._whisper = WhisperModel(self.stt_model_name, device='cpu', compute_type='int8')
         return self._whisper
 
     def audio_devices_available(self) -> bool:
@@ -266,13 +271,14 @@ class SpeechListener:
             )
             segments_iter, _ = model.transcribe(
                 audio,
-                beam_size=3,
+                beam_size=1,
                 best_of=1,
                 language='en',
                 vad_filter=use_vad_filter,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
                 temperature=0.0,
+                without_timestamps=True,
                 no_speech_threshold=0.6,
                 log_prob_threshold=-1.0,
             )

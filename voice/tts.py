@@ -38,8 +38,10 @@ class TTSEngine:
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._speaking = False
+        self._playing = False
         self.last_first_audio_ms: float = 0.0
         self.last_tts_route: str = 'edge'
+        self._mp3_cache: dict[tuple[str, str, str], bytes] = {}
 
     @property
     def speaking(self) -> bool:
@@ -62,8 +64,12 @@ class TTSEngine:
         return f"{sign}{r}%"
 
     async def _synthesize_mp3(self, text: str) -> bytes:
-        import edge_tts
         rate = self._edge_rate_str()
+        key = (self.voice, rate, text)
+        cached = self._mp3_cache.get(key)
+        if cached:
+            return cached
+        import edge_tts
         try:
             communicate = edge_tts.Communicate(text, self.voice, rate=rate)
         except TypeError:
@@ -75,7 +81,15 @@ class TTSEngine:
                 break
             if chunk['type'] == 'audio':
                 buf.extend(chunk['data'])
-        return bytes(buf)
+        data = bytes(buf)
+        if data and not self._stop_event.is_set():
+            if len(self._mp3_cache) >= 128:
+                try:
+                    self._mp3_cache.pop(next(iter(self._mp3_cache)))
+                except Exception:
+                    pass
+            self._mp3_cache[key] = data
+        return data
 
     def _decode_mp3(self, mp3_bytes: bytes) -> tuple[np.ndarray, int]:
         import miniaudio
@@ -126,13 +140,17 @@ class TTSEngine:
             return
         audio = np.clip(samples * volume, -1.0, 1.0)
         device = self._resolve_output_device()
-        sd.play(audio, sr, device=device)
-        # wait in small chunks so we can barge-in
-        while sd.get_stream() is not None and sd.get_stream().active:
-            if self._stop_event.is_set():
-                sd.stop()
-                break
-            sd.sleep(30)
+        self._playing = True
+        try:
+            sd.play(audio, sr, device=device)
+            # wait in small chunks so we can barge-in
+            while sd.get_stream() is not None and sd.get_stream().active:
+                if self._stop_event.is_set():
+                    sd.stop()
+                    break
+                sd.sleep(30)
+        finally:
+            self._playing = False
 
     def play_sfx(self, name: str) -> None:
         try:
@@ -218,7 +236,7 @@ class TTSEngine:
                         samples = self._apply_ultron_fx(samples, sr)
                         if self.last_first_audio_ms == 0.0:
                             self.last_first_audio_ms = (time.perf_counter() - started) * 1000
-                        self._play_samples(samples, sr, self.voice_volume)
+                        await asyncio.to_thread(self._play_samples, samples, sr, self.voice_volume)
                         played = True
                         self.last_tts_route = 'edge'
                     except Exception as e:
@@ -233,4 +251,82 @@ class TTSEngine:
                     break
             return not self._stop_event.is_set()
         finally:
+            self._speaking = False
+
+    async def speak_sentence_stream(self, sentence_queue: 'asyncio.Queue') -> bool:
+        """Speak sentences as they arrive from a queue (sentinel None ends stream)."""
+        self._reset_stop()
+        self.last_first_audio_ms = 0.0
+        self.last_tts_route = 'edge'
+        self._speaking = True
+        started = time.perf_counter()
+        synth_q: asyncio.Queue = asyncio.Queue()
+
+        async def producer():
+            try:
+                while True:
+                    sentence = await sentence_queue.get()
+                    if sentence is None:
+                        break
+                    if self._stop_event.is_set():
+                        break
+                    task = asyncio.create_task(self._synthesize_mp3(sentence))
+                    await synth_q.put((sentence, task))
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await synth_q.put(None)
+
+        prod_task = asyncio.create_task(producer())
+        try:
+            while True:
+                item = await synth_q.get()
+                if item is None:
+                    break
+                sentence, task = item
+                if self._stop_event.is_set():
+                    task.cancel()
+                    break
+                try:
+                    mp3 = await task
+                except Exception as e:
+                    logger.warning('TTS synthesis failed: %s', e)
+                    mp3 = b''
+                if self._stop_event.is_set():
+                    break
+                played = False
+                if mp3:
+                    try:
+                        samples, sr = self._decode_mp3(mp3)
+                        samples = self._apply_ultron_fx(samples, sr)
+                        if self.last_first_audio_ms == 0.0:
+                            self.last_first_audio_ms = (time.perf_counter() - started) * 1000
+                        await asyncio.to_thread(self._play_samples, samples, sr, self.voice_volume)
+                        played = True
+                        self.last_tts_route = 'edge'
+                    except Exception as e:
+                        logger.warning('TTS playback failed: %s', e)
+                if not played and not self._stop_event.is_set():
+                    self.last_tts_route = 'local_fallback'
+                    if self.last_first_audio_ms == 0.0:
+                        self.last_first_audio_ms = (time.perf_counter() - started) * 1000
+                    await asyncio.to_thread(self._speak_local_fallback, sentence)
+            return not self._stop_event.is_set()
+        finally:
+            if not prod_task.done():
+                prod_task.cancel()
+                try:
+                    await prod_task
+                except Exception:
+                    pass
+            try:
+                while True:
+                    item = synth_q.get_nowait()
+                    if item is None:
+                        continue
+                    _sentence, task = item
+                    if not task.done():
+                        task.cancel()
+            except asyncio.QueueEmpty:
+                pass
             self._speaking = False

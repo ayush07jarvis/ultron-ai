@@ -234,6 +234,43 @@ class VoiceLoop:
             pass
         return not interrupted['value']
 
+    async def _speak_stream_with_barge_in(self, sentence_q: asyncio.Queue) -> bool:
+        """Speak sentences streamed from the agent; supports barge-in while audio plays."""
+        interrupted = {'value': False}
+        speak_task = asyncio.create_task(self.tts.speak_sentence_stream(sentence_q))
+        try:
+            while not speak_task.done():
+                if self.tts.speaking and getattr(self.tts, '_playing', False):
+                    if self.voiceprint.effective_mode() == 'strict':
+                        barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
+                    else:
+                        barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
+                        sample = None
+                    if barged:
+                        if self.voiceprint.effective_mode() == 'strict':
+                            vp = self._verify_voice(sample)
+                            await self._publish_voiceprint_status(vp)
+                            if not vp.matched:
+                                continue
+                        interrupted['value'] = True
+                        self.tts.stop()
+                        speak_task.cancel()
+                        break
+                await asyncio.sleep(0.05)
+        finally:
+            if speak_task.done():
+                try:
+                    await speak_task
+                except Exception:
+                    pass
+            else:
+                speak_task.cancel()
+                try:
+                    await speak_task
+                except Exception:
+                    pass
+        return not interrupted['value']
+
     async def handle_command_text(self, text: str, audio=None) -> bool:
         text = (text or '').strip()
         if not text:
@@ -307,10 +344,45 @@ class VoiceLoop:
             return False
 
         await self._set_state(AssistantState.THINKING, 'command')
-        self.tts.play_sfx('think')
-        resp = await self.agent.handle_text(text)
-        await self._set_state(AssistantState.SPEAKING, 'response')
-        completed = await self._speak_with_barge_in(resp.text)
+        try:
+            asyncio.create_task(asyncio.to_thread(self.tts.play_sfx, 'think'))
+        except Exception:
+            pass
+        resp = None
+        if getattr(self.agent, 'supports_streaming', False):
+            sentence_q: asyncio.Queue = asyncio.Queue()
+            sent = {'count': 0}
+
+            def _on_sentence(sentence: str):
+                if sentence and sentence.strip():
+                    if sent['count'] == 0:
+                        try:
+                            asyncio.create_task(self._set_state(AssistantState.SPEAKING, 'response'))
+                        except Exception:
+                            pass
+                    sent['count'] += 1
+                    sentence_q.put_nowait(sentence.strip())
+
+            speech_task = asyncio.create_task(self._speak_stream_with_barge_in(sentence_q))
+            try:
+                resp = await self.agent.handle_text(text, on_sentence=_on_sentence)
+            except Exception:
+                sentence_q.put_nowait(None)
+                speech_task.cancel()
+                try:
+                    await speech_task
+                except Exception:
+                    pass
+                raise
+            if sent['count'] == 0 and resp is not None and getattr(resp, 'text', ''):
+                await self._set_state(AssistantState.SPEAKING, 'response')
+                sentence_q.put_nowait(resp.text)
+            sentence_q.put_nowait(None)
+            completed = await speech_task
+        else:
+            resp = await self.agent.handle_text(text)
+            await self._set_state(AssistantState.SPEAKING, 'response')
+            completed = await self._speak_with_barge_in(resp.text)
         try:
             tid = getattr(self.agent, 'last_telemetry_id', None)
             if tid and hasattr(getattr(self.agent, 'telemetry', None), 'update_turn'):
@@ -331,7 +403,7 @@ class VoiceLoop:
     async def listen_and_handle_once(self, timeout: float = 8.0) -> bool:
         await self._set_state(AssistantState.LISTENING, 'listen')
         t0 = time.perf_counter()
-        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.45, 0.2)
+        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.32, 0.2)
         stt_ms = (time.perf_counter() - t0) * 1000
         if not result.text:
             return True
@@ -374,7 +446,7 @@ class VoiceLoop:
 
                 # wake-word via short listen cycles (best-effort transcript mode)
                 if self.settings.wake_word_enabled:
-                    result = await asyncio.to_thread(self.listener.listen_for_speech, 2.5, 0.5, 0.15)
+                    result = await asyncio.to_thread(self.listener.listen_for_speech, 2.2, 0.35, 0.15)
                     if result.text:
                         logger.info('Idle heard: %s', result.text)
                         if self.wake.heard_wake_word(result.text):
