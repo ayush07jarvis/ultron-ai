@@ -39,6 +39,9 @@ DEFAULT_PREFS: dict[str, Any] = {
     "composio_mcp_url": "https://connect.composio.dev/mcp",
     # Milestone 17 Discord VC aliases (e.g. {"squad": {"channel": "General", "server": "MyServer"}})
     "discord_vc_aliases": {},
+    # Milestone 18 multi-step voice routines + abort hotkey
+    "abort_hotkey": "<ctrl>+<alt>+x",
+    "routines": None,
 }
 
 ONBOARDING_MODULES = ("local_ai", "media_smtc", "email_local", "web_whatsapp", "composio_mcp")
@@ -137,6 +140,13 @@ def normalize_prefs(raw: dict[str, Any] | None) -> dict[str, Any]:
                     entry["server"] = str(v["server"]).strip()
                 clean_aliases[k.strip().lower()] = entry
     out["discord_vc_aliases"] = clean_aliases
+    ahk = str(raw.get("abort_hotkey", out["abort_hotkey"]) or out["abort_hotkey"]).strip()
+    out["abort_hotkey"] = ahk or "<ctrl>+<alt>+x"
+    try:
+        from core.routines import normalize_routines_map
+        out["routines"] = normalize_routines_map(raw.get("routines"))
+    except Exception:
+        out["routines"] = {}
     return out
 
 

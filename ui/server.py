@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -211,6 +212,22 @@ class UltronRuntime:
         except Exception as e:
             logger.warning('Telegram bridge init failed (isolated): %s', e)
             self.telegram = None
+        self.routine_store = None
+        self.routine_runner = None
+        self.abort_hotkey = None
+        try:
+            from core.routines import RoutineStore, RoutineRunner, register_routine_tools
+            from core.abort_hotkey import GlobalAbortHotkey
+            self.routine_store = RoutineStore(self.user_prefs)
+            self.routine_runner = RoutineRunner(store=self.routine_store, registry=self.registry, bus=self.bus, prefs=self.user_prefs)
+            register_routine_tools(self.registry, self.routine_runner)
+            self.agent.routine_runner = self.routine_runner
+            hk_str = str((self.user_prefs.data if self.user_prefs else {}).get('abort_hotkey') or '<ctrl>+<alt>+x')
+            self.abort_hotkey = GlobalAbortHotkey(routine_runner=self.routine_runner, hotkey=hk_str)
+            if not os.environ.get('PYTEST_CURRENT_TEST'):
+                self.abort_hotkey.start()
+        except Exception as e:
+            logger.warning('Routine runner init failed (isolated): %s', e)
         self.clients: list[asyncio.Queue] = []
         self._server_loop: asyncio.AbstractEventLoop | None = None
         self._voice_thread: threading.Thread | None = None
@@ -949,6 +966,74 @@ async def api_onboarding_open_link(request: Request):
     data = await request.json()
     res = open_allowlisted_link(str(data.get('link_id') or ''))
     return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+# --- Milestone 18: Multi-Step Voice Routines & Abort API --------------------
+
+@app.get('/api/routines')
+async def api_routines_list():
+    if not runtime.routine_store or not runtime.routine_runner:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    return {
+        'ok': True,
+        'routines': runtime.routine_store.list_routines(),
+        'active': runtime.routine_runner.get_status(),
+    }
+
+
+@app.post('/api/routines')
+async def api_routines_save(request: Request):
+    if not runtime.routine_store:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    data = await request.json()
+    res = runtime.routine_store.save(
+        name=str(data.get('name') or ''),
+        steps=list(data.get('steps') or []),
+        aliases=list(data.get('aliases') or []),
+        description=str(data.get('description') or ''),
+        registry=runtime.registry,
+    )
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+@app.delete('/api/routines/{name}')
+async def api_routines_delete(name: str):
+    if not runtime.routine_store:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    res = runtime.routine_store.delete(name)
+    return JSONResponse(res, status_code=200 if res.get('ok') else 404)
+
+
+@app.post('/api/routines/{name}/run')
+async def api_routines_run(name: str, request: Request):
+    if not runtime.routine_runner:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    res = runtime.routine_runner.start(
+        name=name,
+        dry_run=bool((data or {}).get('dry_run', False)),
+        confirmed=bool((data or {}).get('confirmed', False)),
+    )
+    code = 200 if (res.get('ok') or res.get('needs_confirmation')) else 400
+    return JSONResponse(res, status_code=code)
+
+
+@app.post('/api/routines/abort')
+async def api_routines_abort():
+    if not runtime.routine_runner:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    res = runtime.routine_runner.abort(reason='hud_button')
+    return JSONResponse(res, status_code=200)
+
+
+@app.get('/api/routines/status')
+async def api_routines_status():
+    if not runtime.routine_runner:
+        return JSONResponse({'ok': False, 'error': 'Routines unavailable'}, status_code=503)
+    return {'ok': True, 'active': runtime.routine_runner.get_status()}
 
 
 def create_app() -> FastAPI:

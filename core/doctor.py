@@ -464,6 +464,46 @@ def check_desktop_automation() -> dict[str, Any]:
         return {"name": "Desktop & App Launcher", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
 
 
+def check_routines() -> dict[str, Any]:
+    try:
+        from core.routines import BUILTIN_ROUTINE_TOOLS, RoutineStore
+        from core.user_prefs import UserPrefs
+        from core.abort_hotkey import GlobalAbortHotkey
+        from tools.registry import ToolRegistry
+        from tools.windows_launcher import register_windows_launcher_tools
+        from tools.discord_desktop import register_discord_desktop_tools
+        from tools.vision_fallback import register_desktop_ui_tools
+        from tools.email_tools import register_email_tools
+
+        prefs = UserPrefs("data/user_prefs.json")
+        prefs.load()
+        store = RoutineStore(prefs)
+        routines = store.list_routines()
+        reg = ToolRegistry()
+        s = load_settings()
+        register_windows_launcher_tools(reg)
+        register_discord_desktop_tools(reg)
+        register_desktop_ui_tools(reg)
+        register_email_tools(reg, s)
+
+        invalid = []
+        for slug, r in routines.items():
+            for st in r.get("steps", []):
+                tname = st.get("tool", "")
+                if tname not in BUILTIN_ROUTINE_TOOLS and reg.get(tname) is None:
+                    invalid.append(f"{slug}:{tname}")
+
+        hk = GlobalAbortHotkey(routine_runner=None, hotkey=str(prefs.data.get("abort_hotkey") or "<ctrl>+<alt>+x"))
+        hk_ok = hk.start()
+        hk.stop()
+
+        status = "WARN" if invalid else "PASS"
+        detail = f"routines={len(routines)} invalid_tools={len(invalid)} abort_hotkey={'ok' if hk_ok else 'unavailable'}"
+        return {"name": "Routines & Abort Hotkey", "status": status, "detail": detail}
+    except Exception as e:
+        return {"name": "Routines & Abort Hotkey", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
 def run_doctor(as_dict: bool = False) -> tuple[list[dict[str, Any]], int]:
     checks: list[Callable[[], dict[str, Any]]] = [
         check_env_and_llm,
@@ -474,6 +514,7 @@ def run_doctor(as_dict: bool = False) -> tuple[list[dict[str, Any]], int]:
         check_ollama,
         check_media_smtc,
         check_desktop_automation,
+        check_routines,
         check_telegram,
         check_email,
         check_web_whatsapp,

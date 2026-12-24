@@ -122,8 +122,34 @@
     <div id="telemetryList" class="mt-2"></div>
   </div>
 
+  <!-- Live Routine Progress & Emergency Abort Bar (Milestone 18) -->
+  <div id="routineProgressBar" class="hud-panel rounded-2xl p-3" style="display:none;position:fixed;top:68px;left:50%;transform:translateX(-50%);width:min(620px,calc(100vw - 32px));z-index:60;border:1px solid rgba(166,137,75,0.4)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
+      <div>
+        <span id="rtBarName" class="font-mono text-[11px] tracking-[0.14em]" style="color:#E7D29A;font-weight:700">ROUTINE</span>
+        <span id="rtBarStepCount" class="font-mono text-[10px]" style="color:rgba(244,241,234,0.65);margin-left:8px">Step 0 / 0</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span id="rtBarHotkey" class="font-mono text-[9px]" style="color:rgba(244,241,234,0.5);border:1px solid rgba(244,241,234,0.15);padding:2px 6px;border-radius:4px">Ctrl+Alt+X</span>
+        <button id="rtAbortBtn" class="hud-btn" style="background:#9e1b32;border-color:#e04f68;color:#fff;font-weight:700;padding:3px 10px">ABORT</button>
+      </div>
+    </div>
+    <div id="rtBarCurrentLabel" class="small" style="margin-bottom:6px;color:#F4F1EA">Starting...</div>
+    <div style="width:100%;height:5px;background:rgba(244,241,234,0.08);border-radius:999px;overflow:hidden;margin-bottom:8px">
+      <div id="rtBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#8F1D3B,#C7A866);transition:width 0.25s ease"></div>
+    </div>
+    <div id="rtBarPills" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+  </div>
+
   <div class="drawer hud-panel rounded-2xl p-4" id="settingsDrawer">
-    <div class="flex items-center justify-between mb-2"><div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A]">[S] SETTINGS (LIVE)</div><button class="hud-btn" id="settingsCloseBtn">CLOSE</button></div>
+    <div class="flex items-center justify-between mb-2">
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="hud-btn active" id="tabSettingsBtn">[S] SETTINGS</button>
+        <button class="hud-btn" id="tabRoutinesBtn">ROUTINES</button>
+      </div>
+      <button class="hud-btn" id="settingsCloseBtn">CLOSE</button>
+    </div>
+    <div id="settingsGeneralPane">
     <div class="small mb-3">Runtime-only preferences. Saved to <span style="color:#B5985A">data/user_prefs.json</span> (never .env).</div>
     <div class="mb-3">
       <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">AUDIO / VOICE</div>
@@ -165,6 +191,21 @@
       <div class="row"><label>AUTO-TUCK</label><input id="setAutoTuck" type="checkbox"><span id="setAutoTuckVal" class="small">OFF</span></div>
     </div>
     <div id="setFxEnabled" style="display:none"></div>
+    </div><!-- /settingsGeneralPane -->
+    <div id="settingsRoutinesPane" style="display:none">
+      <div class="small mb-2">Voice-triggered multi-step workflows. Emergency Stop: <span style="color:#E7D29A">Ctrl+Alt+X</span> or say <span style="color:#E7D29A">"stop"</span>.</div>
+      <div id="routinesList" class="mb-3" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div style="border-top:1px solid rgba(244,241,234,0.1);padding-top:8px">
+        <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">ADD / EDIT ROUTINE</div>
+        <input id="rtEditName" type="text" placeholder="Routine name (e.g. Study Mode)" class="device-select" style="width:100%;margin-bottom:6px">
+        <input id="rtEditAliases" type="text" placeholder="Aliases comma-separated (e.g. study mode, focus time)" class="device-select" style="width:100%;margin-bottom:6px">
+        <textarea id="rtEditSteps" rows="4" placeholder='Steps JSON array: [{"id":"s1","label":"Open VS Code","tool":"open_app","args":{"query":"Visual Studio Code"}}]' class="device-select" style="width:100%;font-family:monospace;font-size:11px;margin-bottom:6px"></textarea>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="rtSaveBtn" class="hud-btn">SAVE ROUTINE</button>
+          <span id="rtSaveMsg" class="small"></span>
+        </div>
+      </div>
+    </div>
   </div>
 
 <script>
@@ -409,6 +450,107 @@
     else if(type==='focus_shield_changed'){ setFocusShield(p); log(`focus shield: ${p.active ? 'active' : 'off'}`); }
     else if(type==='privacy_mode_changed'){ privacyMode=!!p.enabled; privacyBtn.textContent=privacyMode?'PRIVACY: ON':'PRIVACY: OFF'; privacyBtn.classList.toggle('active',privacyMode); const sp=document.getElementById('setPrivacy'); if(sp){sp.checked=privacyMode; document.getElementById('setPrivacyVal').textContent=privacyMode?'ON':'OFF';} log(`privacy mode: ${privacyMode?'ON':'OFF'}`); }
     else if(type==='call_status_changed'){ showCallActive({status:p.status, id:p.id}); if(p.status) log(`call: ${p.status}`); }
+    else if(type==='routine_status'){ renderRoutineBar(p); }
+    else if(type==='routine_aborted'){ log(`routine aborted (${p.reason||'manual'})`); }
+  }
+
+  // ---------- Milestone 18: Live Routine Bar & Settings Tab ----------
+  let rtHideTimer = null;
+  function renderRoutineBar(st){
+    const bar = document.getElementById('routineProgressBar');
+    if(!bar || !st || st.status==='idle') return;
+    if(rtHideTimer){ clearTimeout(rtHideTimer); rtHideTimer=null; }
+    bar.style.display = 'block';
+    const steps = Array.isArray(st.steps) ? st.steps : [];
+    const total = st.total_steps || steps.length || 1;
+    const idx = Math.max(0, Number(st.current_index || 0));
+    const cur = steps[idx] || {};
+    document.getElementById('rtBarName').textContent = (st.routine_name || 'ROUTINE') + (st.dry_run ? ' [DRY-RUN]' : '');
+    document.getElementById('rtBarStepCount').textContent = `Step ${Math.min(idx + 1, total)} / ${total} (${String(st.status||'').toUpperCase()})`;
+    document.getElementById('rtBarHotkey').textContent = st.abort_hotkey || 'Ctrl+Alt+X';
+    document.getElementById('rtBarCurrentLabel').textContent = cur.label ? `${cur.label}${cur.detail ? ' — ' + cur.detail : ''}` : (st.status || '');
+    const doneCount = steps.filter(x => ['done','skipped'].includes(x.status)).length;
+    const pct = st.status==='completed' ? 100 : Math.round(((doneCount + (st.status==='running'?0.4:0)) / total) * 100);
+    document.getElementById('rtBarFill').style.width = `${Math.min(100, Math.max(5, pct))}%`;
+    const colorMap = {pending:'#555', running:'#C7A866', done:'#3fb950', skipped:'#8b949e', failed:'#f85149', aborted:'#d29922'};
+    document.getElementById('rtBarPills').innerHTML = steps.map(s => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid ${colorMap[s.status]||'#555'};color:${colorMap[s.status]||'#ccc'}">${s.label}: ${s.status}</span>`).join('');
+    document.getElementById('rtAbortBtn').style.display = st.status==='running' ? 'inline-block' : 'none';
+    if(st.status==='completed' || st.status==='aborted'){
+      rtHideTimer = setTimeout(()=>{ bar.style.display='none'; }, 4000);
+    }
+  }
+  const rtAbortBtn = document.getElementById('rtAbortBtn');
+  if(rtAbortBtn){ rtAbortBtn.onclick = async ()=>{ await fetch('/api/routines/abort', {method:'POST'}); }; }
+
+  async function loadRoutinesTab(){
+    const listEl = document.getElementById('routinesList');
+    if(!listEl) return;
+    try{
+      const r = await fetch('/api/routines'); const data = await r.json();
+      const routines = data.routines || {};
+      if(data.active && data.active.status==='running') renderRoutineBar(data.active);
+      listEl.innerHTML = Object.entries(routines).map(([slug, rt]) => `
+        <div style="border:1px solid rgba(244,241,234,0.1);border-radius:8px;padding:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <div><strong style="color:#E7D29A;font-size:12px">${rt.name}</strong> <span class="small">(${(rt.steps||[]).length} steps)</span></div>
+            <div style="display:flex;gap:4px">
+              <button class="hud-btn" onclick="window._rtRun('${slug}', false)">RUN</button>
+              <button class="hud-btn" onclick="window._rtRun('${slug}', true)">DRY</button>
+              <button class="hud-btn" onclick="window._rtEdit('${slug}')">EDIT</button>
+              <button class="hud-btn" onclick="window._rtDel('${slug}')">DEL</button>
+            </div>
+          </div>
+          <div class="small" style="margin-top:3px">${rt.description || ''}</div>
+        </div>`).join('') || '<div class="small">No routines configured.</div>';
+      window._rtCache = routines;
+    }catch(e){ listEl.innerHTML='<div class="small">Failed to load routines.</div>'; }
+  }
+  window._rtRun = async (slug, dry) => {
+    const r = await fetch(`/api/routines/${encodeURIComponent(slug)}/run`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dry_run:dry})});
+    const d = await r.json();
+    if(d.needs_confirmation && confirm(`Routine contains destructive steps. Confirm run?`)){
+      await fetch(`/api/routines/${encodeURIComponent(slug)}/run`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dry_run:dry, confirmed:true})});
+    }
+  };
+  window._rtEdit = (slug) => {
+    const rt = (window._rtCache || {})[slug]; if(!rt) return;
+    document.getElementById('rtEditName').value = rt.name || slug;
+    document.getElementById('rtEditAliases').value = (rt.aliases || []).join(', ');
+    document.getElementById('rtEditSteps').value = JSON.stringify(rt.steps || [], null, 2);
+  };
+  window._rtDel = async (slug) => {
+    await fetch(`/api/routines/${encodeURIComponent(slug)}`, {method:'DELETE'});
+    loadRoutinesTab();
+  };
+  const rtSaveBtn = document.getElementById('rtSaveBtn');
+  if(rtSaveBtn){
+    rtSaveBtn.onclick = async () => {
+      const msgEl = document.getElementById('rtSaveMsg');
+      try{
+        const name = document.getElementById('rtEditName').value.trim();
+        const aliases = document.getElementById('rtEditAliases').value.split(',').map(x=>x.trim()).filter(Boolean);
+        const steps = JSON.parse(document.getElementById('rtEditSteps').value || '[]');
+        const r = await fetch('/api/routines', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, aliases, steps})});
+        const d = await r.json();
+        msgEl.textContent = d.ok ? 'Saved!' : (d.error || 'Error');
+        if(d.ok) loadRoutinesTab();
+      }catch(err){ msgEl.textContent = 'Invalid JSON steps'; }
+    };
+  }
+  const tabSettingsBtn = document.getElementById('tabSettingsBtn');
+  const tabRoutinesBtn = document.getElementById('tabRoutinesBtn');
+  if(tabSettingsBtn && tabRoutinesBtn){
+    tabSettingsBtn.onclick = ()=>{
+      tabSettingsBtn.classList.add('active'); tabRoutinesBtn.classList.remove('active');
+      document.getElementById('settingsGeneralPane').style.display='block';
+      document.getElementById('settingsRoutinesPane').style.display='none';
+    };
+    tabRoutinesBtn.onclick = ()=>{
+      tabRoutinesBtn.classList.add('active'); tabSettingsBtn.classList.remove('active');
+      document.getElementById('settingsGeneralPane').style.display='none';
+      document.getElementById('settingsRoutinesPane').style.display='block';
+      loadRoutinesTab();
+    };
   }
 
   // clock

@@ -172,6 +172,20 @@ def build_runtime():
         logging.getLogger(__name__).warning('Telegram bridge init failed (isolated): %s', e)
 
     try:
+        from core.routines import RoutineStore, RoutineRunner, register_routine_tools
+        from core.abort_hotkey import GlobalAbortHotkey
+        r_prefs = getattr(settings, '_user_prefs', None)
+        r_store = RoutineStore(r_prefs)
+        r_runner = RoutineRunner(store=r_store, registry=registry, bus=bus, prefs=r_prefs)
+        register_routine_tools(registry, r_runner)
+        agent.routine_runner = r_runner
+        hk_str = str((r_prefs.data if r_prefs else {}).get('abort_hotkey') or '<ctrl>+<alt>+x')
+        agent.abort_hotkey = GlobalAbortHotkey(routine_runner=r_runner, hotkey=hk_str)
+        agent.abort_hotkey.start()
+    except Exception as e:
+        logging.getLogger(__name__).warning('Routine runner init failed (isolated): %s', e)
+
+    try:
         watcher = EmailWatcher(email_hub=email_hub, bus=bus, focus_shield=focus_shield, poll_interval_sec=int(getattr(settings, 'email_poll_interval_sec', 0) or 0))
         watcher.start()
         agent.email_watcher = watcher

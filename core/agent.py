@@ -113,6 +113,11 @@ class Agent:
         'emails': ('email', 'emails', 'inbox', 'mail', 'reply', 'send'),
         'mail': ('email', 'emails', 'inbox', 'mail', 'reply', 'send'),
         'inbox': ('email', 'emails', 'inbox', 'summarize'),
+        'routine': ('routine', 'routines', 'run', 'save', 'delete', 'abort'),
+        'routines': ('routine', 'routines', 'run', 'list', 'save'),
+        'abort': ('abort', 'routine', 'stop'),
+        'gaming': ('routine', 'run'),
+        'movie': ('routine', 'run'),
         'reply': ('reply', 'email', 'message', 'contact'),
         'contact': ('contact', 'contacts', 'recipient'),
         'contacts': ('contact', 'contacts', 'recipient'),
@@ -566,6 +571,31 @@ class Agent:
                 return AgentResponse(text='Volume restored to 50 percent.', tool_calls=[{'name': 'set_volume', 'args': {'level': 50}, 'result': res}], fast_lane=True, route='fast_local')
             except Exception:
                 pass
+
+        # Routine fast-lane (M18): abort or trigger routines/aliases immediately
+        if t in {'abort routine', 'stop routine', 'cancel routine', 'emergency stop'} and self.registry.get('abort_routine'):
+            res = self.registry.execute('abort_routine')
+            msg = 'Routine aborted.' if res.get('aborted') else (res.get('error') or 'No routine is running.')
+            return AgentResponse(text=msg, tool_calls=[{'name': 'abort_routine', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+
+        runner = getattr(self, 'routine_runner', None)
+        if runner is not None:
+            m_r = _re.match(r'^(?:run|start|activate|trigger)\s+(?:the\s+)?(.+?)(?:\s+routine)?$', t)
+            cand_q = m_r.group(1).strip() if m_r else t
+            slug, r_obj = runner.store.resolve(cand_q)
+            exact_bare = slug and (
+                cand_q == r_obj['name'].lower()
+                or any(cand_q == a.lower() for a in r_obj.get('aliases', []))
+            )
+            if slug and (m_r or exact_bare):
+                res = runner.start(name=slug)
+                if res.get('needs_confirmation'):
+                    msg = f"{r_obj['name']} contains destructive steps. Confirm to proceed."
+                elif res.get('ok'):
+                    msg = f"Starting {r_obj['name']}."
+                else:
+                    msg = res.get('error') or f"Could not start {r_obj['name']}."
+                return AgentResponse(text=msg, tool_calls=[{'name': 'run_routine', 'args': {'name': slug}, 'result': res}], fast_lane=True, route='fast_local')
 
         # Discord desktop fast-lane (zero API keys, zero LLM roundtrip)
         if any(w in t.split() for w in ('discord', 'vc', 'deafen', 'undeafen', 'disconnect', 'screenshare')):

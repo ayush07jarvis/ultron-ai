@@ -314,8 +314,17 @@ class VoiceLoop:
             await self._set_state(AssistantState.LISTENING, 'confirmation_pending')
             return True
 
-        # Ignore obvious ambient/noise transcripts in active mode (reduces random LLM replies).
+        # Check routine voice abort ("stop" / "abort" / "cancel") when a routine is running
         norm = self._normalize_confirm_text(text)
+        runner = getattr(self.agent, 'routine_runner', None)
+        if runner is not None and runner.is_running() and norm in {'stop', 'abort', 'cancel', 'stop routine', 'abort routine'}:
+            runner.abort(reason='voice_barge_in')
+            await self.bus.publish('assistant_text', {'text': 'Routine aborted.', 'fast_lane': True})
+            self._active_until = time.time() + self.settings.listen_window_seconds
+            await self._set_state(AssistantState.LISTENING, 'routine_aborted')
+            return True
+
+        # Ignore obvious ambient/noise transcripts in active mode (reduces random LLM replies).
         words = [w for w in norm.split() if w]
         short_allow = {'standby','mute','unmute','pause','resume','stop','cancel','sure','yes','no','repeat','again'}
         if len(words) <= 1 and norm not in short_allow:
