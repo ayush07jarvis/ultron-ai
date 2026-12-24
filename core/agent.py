@@ -152,7 +152,6 @@ class Agent:
         'private': ('privacy',),
         'protocol': ('protocol', 'protocols'),
         'protocols': ('protocol', 'protocols'),
-        'routine': ('protocol', 'protocols'),
         'mission': ('mission', 'missions', 'plan'),
         'missions': ('mission', 'missions'),
         'task': ('mission', 'missions', 'plan'),
@@ -231,8 +230,13 @@ class Agent:
         if self._ollama_client is not None:
             return self._ollama_client
         try:
-            from openai import OpenAI
+            import socket as _sock
+            from urllib.parse import urlparse as _up
             base = (getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').rstrip('/')
+            _u = _up(base)
+            with _sock.create_connection((_u.hostname or '127.0.0.1', _u.port or 11434), timeout=0.05):
+                pass
+            from openai import OpenAI
             # Ollama OpenAI-compatible endpoint
             kwargs = {'api_key': 'ollama', 'base_url': base + '/v1', 'timeout': self._ollama_timeout(), 'max_retries': 0}
             self._ollama_client = OpenAI(**kwargs)
@@ -1131,22 +1135,7 @@ class Agent:
         # Offline/local failover (only when cloud was attempted/failed or we are in offline mode)
         should_try_ollama = self.connectivity.is_offline() or cloud_err is not None
         if should_try_ollama:
-            if self._ollama_client is not None:
-                ollama = self._ollama_client
-            else:
-                # Fast <50ms TCP probe so dead Ollama never stalls for 2000ms
-                ollama_reachable = False
-                try:
-                    import socket as _sock
-                    from urllib.parse import urlparse as _up
-                    _u = _up((getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').strip())
-                    _host = _u.hostname or '127.0.0.1'
-                    _port = _u.port or 11434
-                    with _sock.create_connection((_host, _port), timeout=0.05):
-                        ollama_reachable = True
-                except Exception:
-                    ollama_reachable = False
-                ollama = self._ensure_ollama_client() if ollama_reachable else None
+            ollama = self._ensure_ollama_client()
             if ollama is not None:
                 try:
                     final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(

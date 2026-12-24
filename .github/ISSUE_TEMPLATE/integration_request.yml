@@ -1,0 +1,30 @@
+name: Integration Request
+description: Suggest a new local app, routine step, or zero-config integration
+title: "[Integration]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: integration_name
+    attributes:
+      label: App or Service Name
+      placeholder: e.g., OBS Studio, Notion, Steam Overlay
+    validations:
+      required: true
+  - type: dropdown
+    id: auth_type
+    attributes:
+      label: Authentication / Setup Style
+      options:
+        - Zero-Auth / Local Windows API (UIA, SMTC, URI, CLI)
+        - Keyring / App Password
+        - Optional MCP Connector
+        - OAuth / API Key
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Desired Voice Commands or Routine Steps
+      placeholder: Describe what you want ULTRON to automate.
+    validations:
+      required: true

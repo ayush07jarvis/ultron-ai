@@ -2,9 +2,10 @@
 
 A local-first Windows AI desktop assistant that boots in under 60 seconds with **zero API keys required**. Voice, HUD, local app control, and safe dry-run workflows work out of the box, while optional integrations unlock strictly on demand with your permission.
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+[![CI](https://github.com/ayush07jarvis/ultron-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush07jarvis/ultron-ai/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6)
-![License](https://img.shields.io/badge/License-TBD-lightgrey)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Zero-Config](https://img.shields.io/badge/Mode-Local--First%20%7C%20Zero--Config-brightgreen)
 
 <!-- Demo GIF placeholder: record a 15–20s GIF showing voice wake + HUD + local control and save to docs/assets/demo.gif -->
@@ -22,21 +23,29 @@ A local-first Windows AI desktop assistant that boots in under 60 seconds with *
 
 ## Quick Start (No API Keys Required)
 
-**Requirements:** Windows 10 or 11, Python 3.10+.
+**Requirements:** Windows 10 or 11 (the installer automatically installs `uv` and Python `3.12.10`).
+
+### Option A: One-Command Windows Installer (`uv`)
 
 ```powershell
-git clone <your-repo-url>
-cd ULTRON
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python main.py
+git clone https://github.com/ayush07jarvis/ultron-ai.git; cd ultron-ai; .\install.ps1 -Demo
+```
+
+This installs `uv` (if missing), sets up Python `3.12.10` in `.venv`, creates a Desktop shortcut (`ULTRON.lnk`), runs `main.py --doctor`, and launches ULTRON in safe `--demo` mode.
+
+### Option B: Manual Setup
+
+```powershell
+git clone https://github.com/ayush07jarvis/ultron-ai.git
+cd ultron-ai
+.\install.ps1 -SkipLaunch -NoShortcut
+.\run.ps1
 ```
 
 > [!TIP]
 > **Try Safe Demo Mode (1 command):**
 > ```powershell
-> python main.py --demo
+> .\run.ps1 --demo
 > ```
 > Demo mode forces `COMMS_DRY_RUN=true` and enables safe testing with zero external accounts or real sends.
 
@@ -83,6 +92,6 @@ All optional keys fail gracefully when left blank. Never commit `.env` to git.
 
 ## Contributing & License
 
-Pull requests and issues are welcome. Please run `python -m pytest` before submitting changes.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
-**License:** No `LICENSE` file is currently present in the repository root. Add a `LICENSE` file (e.g., MIT or Apache-2.0) before publishing publicly.
+Licensed under the [MIT License](LICENSE).

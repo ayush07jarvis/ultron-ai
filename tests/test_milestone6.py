@@ -10,7 +10,7 @@ def test_hud_static_route_integrity():
         html = r.text
         # core HUD elements still present
         assert 'ULTRON' in html
-        assert 'id="orb"' in html
+        assert 'id="jarvisOrbCanvas"' in html
         assert 'id="statePill"' in html
         assert 'id="confirmCard"' in html
         assert 'id="allowBtn"' in html
@@ -24,8 +24,8 @@ def test_hud_static_route_integrity():
         assert 'PK PENDANT' in html
         assert 'CHRONO TICK' in html
         assert 'ultron_visual_mode' in html
-        assert 'drawEyes' in html
-        assert 'drawOrb' in html
+        assert 'JarvisAcousticOrb' in html
+        assert 'VocalAcousticEngine' in html
 
 
 def test_sse_state_payload_compatibility():

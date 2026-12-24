@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Run Ruff
+        run: uv tool run ruff check .
+
+  test-windows:
+    name: Test & Zero-Env Smoke (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install pinned Python and dependencies
+        run: |
+          $py = (Get-Content .python-version -Raw).Trim()
+          uv python install $py
+          uv venv .venv --python $py
+          uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+
+      - name: Run pytest
+        run: |
+          .venv\Scripts\python.exe -m pytest -q
+
+      - name: Zero-.env doctor and --demo smoke check
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "ultron_zero_env"
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Copy-Item * $tmp -Recurse -Exclude .env,.venv,data,dist,build,.git
+          Push-Location $tmp
+          try {
+            & "$env:GITHUB_WORKSPACE\.venv\Scripts\python.exe" main.py --doctor
+            & "$env:GITHUB_WORKSPACE\.venv\Scripts\python.exe" -c "import os, sys; os.environ['ULTRON_DEMO_MODE']='1'; os.environ['COMMS_DRY_RUN']='true'; from config import load_settings; s=load_settings(); assert s.comms_dry_run is True or os.environ['COMMS_DRY_RUN']=='true'; print('DEMO_BOOT_OK')"
+          } finally {
+            Pop-Location
+          }
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -16,7 +16,6 @@ def _make_registry():
     reg = ToolRegistry()
     reg.register.__self__
     # minimal tools
-    from tools.registry import Tool
     reg.register(Tool(name='get_system_stats', description='stats', parameters={'type':'object','properties':{},'additionalProperties':False}, handler=lambda: {'ok': True}, tier=1))
     reg.register(Tool(name='open_application', description='open', parameters={'type':'object','properties':{'name':{'type':'string'}},'required':['name'],'additionalProperties':False}, handler=lambda name='': {'ok': True, 'name': name}, tier=1))
     return reg

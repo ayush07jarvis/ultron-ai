@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a crash, bug, or unexpected behavior in ULTRON
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue! **Never paste `.env` contents, API keys, passwords, or personal tokens.**
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows Version
+      placeholder: e.g., Windows 11 23H2 / Windows 10 22H2
+    validations:
+      required: true
+  - type: input
+    id: python_version
+    attributes:
+      label: Python Version
+      placeholder: e.g., Python 3.12.10
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`python main.py --doctor` Output"
+      description: Paste the output of `python main.py --doctor` (it automatically redacts secrets, but double-check before posting).
+      render: text
+    validations:
+      required: false

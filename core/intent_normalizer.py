@@ -31,7 +31,6 @@ PHRASE_CORRECTIONS: tuple[tuple[str, str], ...] = (
     (r"\bset\s+(?:a\s+)?time\s+of\b", "set a timer for"),
     (r"\bspot\s+(?:if\s+i|a\s+fly)\b", "spotify"),
     (r"\bvalor\s+ant\b", "valorant"),
-    (r"\bv\s*s\s*code\b", "vscode"),
 )
 
 # Direct single-token phonetic aliases (only obvious STT errors)
