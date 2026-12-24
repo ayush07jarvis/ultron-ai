@@ -100,28 +100,38 @@ class TTSEngine:
     def _apply_ultron_fx(self, samples: np.ndarray, sr: int) -> np.ndarray:
         if not self.fx_enabled or len(samples) == 0:
             return samples
-        depth = float(max(0.0, min(1.0, getattr(self, 'fx_depth', 0.35) or 0.0)))
-        # subtle pitch drop scales with depth (0..~2.2 semitones)
-        semitones = -0.4 - (depth * 1.8)
+        depth = float(max(0.0, min(1.0, getattr(self, 'fx_depth', 0.65) or 0.0)))
+        # Deep robotic pitch drop (-1.8 to -4.2 semitones depending on depth)
+        semitones = -1.8 - (depth * 2.4)
         factor = 2 ** (semitones / 12.0)
         new_len = max(1, int(len(samples) / factor))
         x_old = np.linspace(0, 1, len(samples), endpoint=False)
         x_new = np.linspace(0, 1, new_len, endpoint=False)
         pitched = np.interp(x_new, x_old, samples).astype(np.float32)
-        # light metallic resonance (short comb)
-        delay = max(1, int(sr * 0.012))
-        reson = np.copy(pitched)
-        if len(reson) > delay:
-            reson[delay:] += (0.04 + 0.18 * depth) * pitched[:-delay]
-        # tight room reverb (two short comb echoes)
+
+        # Subtle robotic sub-harmonic / ring-mod carrier (42 Hz) for synthetic timbre
+        t = np.arange(len(pitched), dtype=np.float32) / float(max(1, sr))
+        ring = 1.0 - (0.08 + 0.14 * depth) * (0.5 * (1.0 - np.cos(2.0 * np.pi * 42.0 * t)))
+        robotic = pitched * ring
+
+        # Dual-tap metallic resonator (7 ms & 13 ms)
+        reson = np.copy(robotic)
+        for m_ms, gain in ((7, 0.14 + 0.18 * depth), (13, 0.08 + 0.12 * depth)):
+            d = max(1, int(sr * m_ms / 1000))
+            if len(reson) > d:
+                reson[d:] += gain * robotic[:-d]
+
+        # Tight cybernetic chamber reflections (21 ms & 37 ms)
         out = np.copy(reson)
-        for d_ms, gain in ((23, 0.03 + 0.12 * depth), (41, 0.02 + 0.08 * depth)):
-            d = int(sr * d_ms / 1000)
+        for d_ms, gain in ((21, 0.06 + 0.12 * depth), (37, 0.04 + 0.08 * depth)):
+            d = max(1, int(sr * d_ms / 1000))
             if len(out) > d:
                 out[d:] += gain * reson[:-d]
-        # normalize
+
+        # Warm soft-clip & peak normalize for crisp, booming intelligibility
+        out = np.tanh(out * (1.15 + 0.35 * depth)).astype(np.float32)
         peak = float(np.max(np.abs(out))) or 1.0
-        out = out / max(1.0, peak)
+        out = (out / max(1.0, peak)) * 0.95
         return out.astype(np.float32)
 
     def _resolve_output_device(self):
@@ -191,10 +201,12 @@ class TTSEngine:
         # Windows SAPI via PowerShell (no extra python deps)
         try:
             safe = (text or '').replace("'", "''")
+            rate_val = -2 if self.fx_enabled else 0
             cmd = [
                 'powershell', '-NoProfile', '-Command',
                 "Add-Type -AssemblyName System.Speech; "
                 "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                f"$s.Rate={rate_val}; "
                 f"$s.Volume=[int]({max(0, min(100, int(self.voice_volume*100)))}); "
                 f"$s.Speak('{safe}');"
             ]

@@ -94,13 +94,32 @@ class EmailHub:
         self.bus = bus
         self._lock = threading.Lock()
 
+    def _get_imap_password(self) -> str:
+        from core import secrets
+        val = secrets.get_secret("imap_password", env_fallback="IMAP_PASSWORD")
+        if val:
+            return val
+        return str(getattr(self.settings, "imap_password", "") or "")
+
+    def _get_smtp_password(self) -> str:
+        from core import secrets
+        val = secrets.get_secret("smtp_password", env_fallback="SMTP_PASSWORD")
+        if val:
+            return val
+        return str(getattr(self.settings, "smtp_password", "") or "")
+
     def configured_imap(self) -> bool:
         s = self.settings
-        return bool(getattr(s, "imap_host", "") and getattr(s, "imap_user", "") and getattr(s, "imap_password", ""))
+        host = str(getattr(s, "imap_host", "") or "").strip()
+        user = str(getattr(s, "imap_user", "") or "").strip()
+        return bool(host and user and self._get_imap_password())
 
     def configured_smtp(self) -> bool:
         s = self.settings
-        return bool(getattr(s, "smtp_host", "") and getattr(s, "smtp_user", "") and getattr(s, "smtp_password", "") and getattr(s, "smtp_from", ""))
+        host = str(getattr(s, "smtp_host", "") or "").strip()
+        user = str(getattr(s, "smtp_user", "") or "").strip()
+        frm = str(getattr(s, "smtp_from", "") or user).strip()
+        return bool(host and user and self._get_smtp_password() and frm)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -119,7 +138,7 @@ class EmailHub:
             m = imaplib.IMAP4_SSL(host, port)
         else:
             m = imaplib.IMAP4(host, port)
-        m.login(str(getattr(s, "imap_user", "")), str(getattr(s, "imap_password", "")))
+        m.login(str(getattr(s, "imap_user", "")), self._get_imap_password())
         return m
 
     def _resolve_to_address(self, to: str) -> dict[str, Any]:

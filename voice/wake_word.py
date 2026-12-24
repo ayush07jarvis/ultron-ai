@@ -67,6 +67,11 @@ class WakeWordDetector:
             # "hey electron" / "hey ultron" mishears where a *tron/*dron word appears
             if len(words) <= 4 and any(w.endswith('tron') or w.endswith('dron') or w.endswith('drawn') for w in words):
                 return True
+        # Fuzzy similarity fallback for any wake word
+        import difflib as _dl
+        for w in tn.split():
+            if len(w) >= 4 and _dl.SequenceMatcher(None, self.wake_word, w).ratio() >= 0.76:
+                return True
         return False
 
     def extract_command_after_wake(self, transcript: str) -> str:

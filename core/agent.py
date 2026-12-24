@@ -53,12 +53,39 @@ class Agent:
         'audio': ('volume', 'sound'),
         'loud': ('volume',),
         'quiet': ('volume',),
-        'mute': ('volume',),
+        'mute': ('volume', 'mute', 'toggle'),
+        'unmute': ('volume', 'mute', 'toggle'),
         'brightness': ('brightness', 'screen'),
         'dim': ('brightness',),
-        'open': ('open', 'application', 'folder'),
-        'launch': ('launch', 'open', 'application'),
-        'start': ('open', 'start', 'application', 'protocol'),
+        'open': ('open', 'application', 'app', 'folder', 'file', 'channel'),
+        'launch': ('launch', 'open', 'application', 'app', 'steam', 'game'),
+        'start': ('open', 'start', 'application', 'app', 'protocol'),
+        'discord': ('discord',),
+        'vc': ('discord', 'vc', 'voice', 'channel', 'join', 'leave'),
+        'voice': ('discord', 'channel', 'vc', 'join', 'leave'),
+        'channel': ('discord', 'vc', 'open', 'channel'),
+        'join': ('join', 'vc', 'answer'),
+        'leave': ('leave', 'vc', 'disconnect'),
+        'deafen': ('deafen', 'toggle'),
+        'undeafen': ('deafen', 'toggle'),
+        'disconnect': ('leave', 'vc', 'click', 'ui', 'element'),
+        'screenshare': ('screenshare', 'toggle'),
+        'stream': ('screenshare', 'toggle'),
+        'camera': ('video', 'toggle'),
+        'video': ('video', 'toggle'),
+        'answer': ('answer', 'call'),
+        'decline': ('decline', 'call'),
+        'friends': ('navigate', 'friends'),
+        'unread': ('navigate', 'unread'),
+        'dm': ('open', 'channel', 'send', 'message'),
+        'click': ('click', 'ui', 'element', 'button'),
+        'press': ('click', 'ui', 'element', 'button'),
+        'button': ('click', 'ui', 'element', 'button'),
+        'downloads': ('folder', 'file', 'open'),
+        'documents': ('folder', 'file', 'open'),
+        'desktop': ('folder', 'file', 'open'),
+        'pictures': ('folder', 'file', 'open'),
+        'game': ('open', 'app', 'steam', 'launch'),
         'close': ('close', 'process', 'delete', 'cancel'),
         'kill': ('close', 'process', 'terminate'),
         'terminate': ('close', 'process', 'terminate'),
@@ -333,6 +360,11 @@ class Agent:
     # ---------------- fast lane ----------------
     def fast_lane(self, text: str) -> AgentResponse | None:
         import re as _re
+        try:
+            from core.intent_normalizer import normalize_command_text
+            text = normalize_command_text(text)
+        except Exception:
+            pass
         raw = (text or '').strip().lower()
         t = _re.sub(r'[^a-z0-9\s]', ' ', raw).strip()
         t = _re.sub(r'\s+', ' ', t)
@@ -460,14 +492,239 @@ class Agent:
             except Exception:
                 return AgentResponse(text='No timers to cancel.', tool_calls=[], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^(?:open|launch|start)\s+([a-z0-9 ._-]+)$', t)
+        # Timers (including Whisper variants like "set a time of 20 minutes")
+        m = _re.match(
+            r'^(?:set\s+(?:a\s+)?)?(?:timer|time)\s+(?:(?:for|of)\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)(?:\s+(?:for|called|named)\s+(.+))?$',
+            t,
+        ) or _re.match(
+            r'^(?:set\s+(?:a\s+)?)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\s+timer(?:\s+(?:for|called|named)\s+(.+))?$',
+            t,
+        )
+        if m:
+            amount = int(m.group(1))
+            unit = m.group(2).lower()
+            label = (m.group(3) or 'Timer').strip() if len(m.groups()) >= 3 and m.group(3) else 'Timer'
+            if unit.startswith('h'):
+                secs = amount * 3600
+                unit_label = 'hour' if amount == 1 else 'hours'
+            elif unit.startswith('m'):
+                secs = amount * 60
+                unit_label = 'minute' if amount == 1 else 'minutes'
+            else:
+                secs = amount
+                unit_label = 'second' if amount == 1 else 'seconds'
+            secs = max(1, secs)
+            try:
+                res = self.registry.execute('set_timer', {'seconds': secs, 'label': label})
+                return AgentResponse(
+                    text=f'Timer set for {amount} {unit_label}.',
+                    tool_calls=[{'name': 'set_timer', 'args': {'seconds': secs, 'label': label}, 'result': res}],
+                    fast_lane=True,
+                    route='fast_local',
+                )
+            except Exception:
+                pass
+
+        # Reminders
+        m = _re.match(r'^(?:remind me to|add reminder(?: to)?)\s+(.+)$', t)
+        if m:
+            rem_text = m.group(1).strip()
+            try:
+                res = self.registry.execute('add_reminder', {'text': rem_text, 'when': ''})
+                return AgentResponse(
+                    text=f'Reminder added: {rem_text}.',
+                    tool_calls=[{'name': 'add_reminder', 'args': {'text': rem_text, 'when': ''}, 'result': res}],
+                    fast_lane=True,
+                    route='fast_local',
+                )
+            except Exception:
+                pass
+
+        if t in {'list reminders', 'show reminders', 'what are my reminders', 'my reminders'}:
+            try:
+                res = self.registry.execute('list_reminders')
+                if not res:
+                    msg = 'You have no reminders.'
+                else:
+                    items = ', '.join([str(r.get('text', '')) for r in res[:5] if r.get('text')])
+                    msg = f'Your reminders: {items}.'
+                return AgentResponse(text=msg, tool_calls=[{'name': 'list_reminders', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        # Mute / unmute
+        if t in {'mute', 'mute volume', 'mute audio', 'mute sound'}:
+            try:
+                res = self.registry.execute('set_volume', {'level': 0})
+                return AgentResponse(text='Muted.', tool_calls=[{'name': 'set_volume', 'args': {'level': 0}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        if t in {'unmute', 'unmute volume', 'unmute audio', 'unmute sound'}:
+            try:
+                res = self.registry.execute('set_volume', {'level': 50})
+                return AgentResponse(text='Volume restored to 50 percent.', tool_calls=[{'name': 'set_volume', 'args': {'level': 50}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        # Discord desktop fast-lane (zero API keys, zero LLM roundtrip)
+        if any(w in t.split() for w in ('discord', 'vc', 'deafen', 'undeafen', 'disconnect', 'screenshare')):
+            if any(w in t.split() for w in ('mute', 'unmute')) and 'deafen' not in t and 'undeafen' not in t and self.registry.get('discord_toggle_mute'):
+                res = self.registry.execute('discord_toggle_mute')
+                msg = 'Toggled Discord mute.' if res.get('ok') else (res.get('error') or 'Could not toggle Discord mute.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_toggle_mute', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('deafen', 'undeafen')) and self.registry.get('discord_toggle_deafen'):
+                res = self.registry.execute('discord_toggle_deafen')
+                msg = 'Toggled Discord deafen.' if res.get('ok') else (res.get('error') or 'Could not toggle Discord deafen.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_toggle_deafen', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('leave', 'disconnect', 'exit', 'hangup')) or 'hang up' in t:
+                if self.registry.get('discord_leave_vc'):
+                    res = self.registry.execute('discord_leave_vc')
+                    msg = 'Disconnected from Discord voice channel.' if res.get('ok') else (res.get('error') or 'Could not leave Discord voice channel.')
+                    return AgentResponse(text=msg, tool_calls=[{'name': 'discord_leave_vc', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('screenshare', 'stream')) and self.registry.get('discord_toggle_screenshare'):
+                res = self.registry.execute('discord_toggle_screenshare')
+                msg = 'Toggled Discord screen share.' if res.get('ok') else (res.get('error') or 'Could not toggle screen share.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_toggle_screenshare', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('camera', 'video')) and self.registry.get('discord_toggle_video'):
+                res = self.registry.execute('discord_toggle_video')
+                msg = 'Toggled Discord camera.' if res.get('ok') else (res.get('error') or 'Could not toggle camera.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_toggle_video', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('answer', 'accept')) and self.registry.get('discord_answer_call'):
+                res = self.registry.execute('discord_answer_call')
+                msg = 'Answered Discord call.' if res.get('ok') else (res.get('error') or 'Could not answer call.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_answer_call', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            if any(w in t.split() for w in ('decline', 'reject', 'ignore')) and self.registry.get('discord_decline_call'):
+                res = self.registry.execute('discord_decline_call')
+                msg = 'Declined Discord call.' if res.get('ok') else (res.get('error') or 'Could not decline call.')
+                return AgentResponse(text=msg, tool_calls=[{'name': 'discord_decline_call', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            m_join = _re.match(r'^join\s+(?:the\s+)?(?:vc\s+)?([a-z0-9 _-]+?)(?:\s+vc)?(?:\s+in\s+(?:my\s+|the\s+)?([a-z0-9 _-]+?)(?:\s+server)?)?(?:\s+on\s+discord)?$', t)
+            if m_join and self.registry.get('discord_join_vc'):
+                ch = m_join.group(1).strip()
+                srv = m_join.group(2).strip() if m_join.group(2) else None
+                if ch and ch not in {'discord', 'call'}:
+                    res = self.registry.execute('discord_join_vc', {'channel_name': ch, 'server_name': srv})
+                    msg = f'Joining {ch} on Discord.' if res.get('ok') else (res.get('error') or 'Could not join Discord VC.')
+                    return AgentResponse(text=msg, tool_calls=[{'name': 'discord_join_vc', 'args': {'channel_name': ch, 'server_name': srv}, 'result': res}], fast_lane=True, route='fast_local')
+
+        # Zero-auth Windows SMTC media controls
+        smtc_map = {
+            'play': 'play',
+            'play music': 'play',
+            'resume music': 'play',
+            'pause': 'pause',
+            'pause music': 'pause',
+            'stop music': 'pause',
+            'toggle playback': 'toggle',
+            'next song': 'next',
+            'next track': 'next',
+            'skip song': 'next',
+            'skip track': 'next',
+            'previous song': 'previous',
+            'previous track': 'previous',
+            'last song': 'previous',
+        }
+        if t in smtc_map:
+            try:
+                from integrations import media_smtc
+                act = smtc_map[t]
+                res = media_smtc.media_action(act)
+                if res.get('ok'):
+                    return AgentResponse(text=f'Media {act}.', tool_calls=[{'name': 'media_smtc', 'args': {'action': act}, 'result': res}], fast_lane=True, route='fast_local')
+                return AgentResponse(text=res.get('error', 'No active media session.'), tool_calls=[], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        if t in {'what is playing', 'whats playing', 'what song is this', 'current song', 'current track'}:
+            try:
+                from integrations import media_smtc
+                st = media_smtc.get_media_state()
+                if st.get('ok') and st.get('title'):
+                    artist = f" by {st['artist']}" if st.get('artist') else ''
+                    return AgentResponse(text=f"Currently playing {st['title']}{artist}.", tool_calls=[], fast_lane=True, route='fast_local')
+                return AgentResponse(text=st.get('error') or 'Nothing is currently playing.', tool_calls=[], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        # Read clipboard / running apps / close app
+        if t in {'read clipboard', 'whats in my clipboard', 'what is in my clipboard', 'clipboard'}:
+            try:
+                res = self.registry.execute('read_clipboard')
+                txt = str((res or {}).get('text') or '').strip()
+                msg = f'Clipboard: {txt[:180]}' if txt else 'Your clipboard is empty.'
+                return AgentResponse(text=msg, tool_calls=[{'name': 'read_clipboard', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        if t in {'running apps', 'list running apps', 'what apps are running'}:
+            try:
+                res = self.registry.execute('list_running_apps')
+                names = [str(x.get('name', '')) for x in (res or [])[:6] if x.get('name')]
+                msg = ('Running apps: ' + ', '.join(names) + '.') if names else 'No user apps listed.'
+                return AgentResponse(text=msg, tool_calls=[{'name': 'list_running_apps', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        m = _re.match(r'^(?:close|quit|kill)\s+([a-z0-9 ._-]+)$', t)
         if m:
             app = m.group(1).strip()
             try:
-                res = self.registry.execute('open_application', {'name': app})
-                return AgentResponse(text=f"Opening {app}.", tool_calls=[{'name':'open_application','args':{'name':app},'result':res}], fast_lane=True, route='fast_local')
+                res = self.registry.execute('close_process', {'name': app})
+                return AgentResponse(text=f'Closing {app}.', tool_calls=[{'name': 'close_process', 'args': {'name': app}, 'result': res}], fast_lane=True, route='fast_local')
             except Exception:
-                return AgentResponse(text=f'App launch for "{app}" is not available.', tool_calls=[], fast_lane=True, route='fast_local')
+                pass
+
+        # Simple safe arithmetic fast-lane (supports symbols in raw and spoken words in t)
+        m_sym = _re.match(r'^(?:what\s+is|what\'s|calculate|compute)\s+(\d+(?:\.\d+)?)\s*([+\-*/x])\s*(\d+(?:\.\d+)?)[?.! ]*$', raw)
+        m_word = _re.match(r'^(?:what\s+is|whats|calculate|compute)\s+(\d+(?:\.\d+)?)\s+(plus|minus|times|multiplied by|divided by|over)\s+(\d+(?:\.\d+)?)$', t)
+        m = m_sym or m_word
+        if m:
+            a, op, b = float(m.group(1)), m.group(2).strip(), float(m.group(3))
+            try:
+                if op in ('+', 'plus'):
+                    val = a + b
+                elif op in ('-', 'minus'):
+                    val = a - b
+                elif op in ('*', 'x', 'times', 'multiplied by'):
+                    val = a * b
+                elif op in ('/', 'divided by', 'over') and b != 0:
+                    val = a / b
+                else:
+                    val = None
+                if val is not None:
+                    formatted = int(val) if val.is_integer() else round(val, 4)
+                    return AgentResponse(text=f'The answer is {formatted}.', tool_calls=[], fast_lane=True, route='fast_local')
+            except Exception:
+                pass
+
+        m = __import__('re').match(r'^(?:open|launch|start)\s+([a-z0-9 ._-]+)$', t)
+        if m:
+            target = m.group(1).strip()
+            # Route user folders ("my downloads folder", "downloads", "documents", "desktop", "pictures") to open_file_or_folder
+            folder_clean = _re.sub(r'^(?:my|the)\s+', '', target)
+            folder_clean = _re.sub(r'\s+(?:folder|directory)$', '', folder_clean).strip()
+            if folder_clean in {'downloads', 'download', 'desktop', 'documents', 'docs', 'pictures', 'photos', 'videos', 'music'} and self.registry.get('open_file_or_folder'):
+                try:
+                    res = self.registry.execute('open_file_or_folder', {'query': target})
+                    if res.get('opened') or res.get('ok'):
+                        return AgentResponse(text=f"Opening {res.get('matched_name', folder_clean)}.", tool_calls=[{'name': 'open_file_or_folder', 'args': {'query': target}, 'result': res}], fast_lane=True, route='fast_local')
+                    return AgentResponse(text=res.get('error', f'Could not open {target}.'), tool_calls=[{'name': 'open_file_or_folder', 'args': {'query': target}, 'result': res}], fast_lane=True, route='fast_local')
+                except Exception:
+                    pass
+            try:
+                tool_name = 'open_app' if self.registry.get('open_app') else 'open_application'
+                arg_key = 'query' if tool_name == 'open_app' else 'name'
+                res = self.registry.execute(tool_name, {arg_key: target})
+                if res.get('opened') or res.get('ok'):
+                    matched = res.get('matched_name') or res.get('app') or target
+                    return AgentResponse(text=f"Opening {matched}.", tool_calls=[{'name': tool_name, 'args': {arg_key: target}, 'result': res}], fast_lane=True, route='fast_local')
+                err = res.get('error') or f'Could not find "{target}".'
+                cands = res.get('candidates') or []
+                if cands:
+                    err += ' Closest: ' + ', '.join(cands[:3]) + '.'
+                return AgentResponse(text=err, tool_calls=[{'name': tool_name, 'args': {arg_key: target}, 'result': res}], fast_lane=True, route='fast_local')
+            except Exception:
+                return AgentResponse(text=f'App launch for "{target}" is not available.', tool_calls=[], fast_lane=True, route='fast_local')
 
         m = __import__('re').match(r'^remember\s+([a-z0-9_\- ]+)\s+is\s+(.+)$', t, __import__('re').IGNORECASE)
         if m:
@@ -506,7 +763,9 @@ class Agent:
         facts_text = '\n'.join([f"- {f['key']}: {f['value']}" for f in facts]) or '- none'
         return (
             f"You are {self.settings.assistant_name}, a concise JARVIS-style desktop assistant. "
-            "Reply in 1-3 short spoken-style sentences. Use tools when needed. "
+            "Reply in 1-3 short spoken-style sentences. Use tools when needed—never pretend an action succeeded without calling a tool. "
+            "Use open_app / open_file_or_folder for apps/folders, discord_join_vc / discord_leave_vc / discord_toggle_mute / discord_toggle_deafen / discord_open_channel for Discord desktop, "
+            "and click_ui_element for clicking UI buttons. "
             "If a request is destructive or unclear, ask for confirmation.\n\n"
             f"Known facts:\n{facts_text}"
         )
@@ -695,7 +954,9 @@ class Agent:
                             if getattr(fn, 'arguments', None):
                                 slot['arguments'] += str(fn.arguments)
             except Exception as e:
-                if not emitted_any and not content_parts and not tc_acc:
+                low_err = str(e).lower()
+                is_net_or_timeout = any(k in low_err for k in ('timed out', 'timeout', 'connection', '401', '403', '429'))
+                if not emitted_any and not content_parts and not tc_acc and not is_net_or_timeout:
                     logger.warning('Streaming LLM call failed (%s); retrying non-streaming.', e)
                     return await self._run_llm_loop(
                         client=client, model=model, messages=list(messages), route=route,
@@ -761,9 +1022,19 @@ class Agent:
 
     async def handle_text(self, text: str, on_sentence=None) -> AgentResponse:
         started = time.perf_counter()
+        try:
+            from tools.vision_fallback import reset_turn_ui_actions
+            reset_turn_ui_actions()
+        except Exception:
+            pass
         text = (text or '').strip()
         if not text:
             return AgentResponse(text='I did not catch that.', tool_calls=[], route='fast_local')
+        try:
+            from core.intent_normalizer import normalize_command_text
+            text = normalize_command_text(text)
+        except Exception:
+            pass
         await self.bus.publish('partial_transcript', {'text': text, 'final': True})
         await self.state.set_state(AssistantState.THINKING, reason='user_input')
 
@@ -830,7 +1101,22 @@ class Agent:
         # Offline/local failover (only when cloud was attempted/failed or we are in offline mode)
         should_try_ollama = self.connectivity.is_offline() or cloud_err is not None
         if should_try_ollama:
-            ollama = self._ensure_ollama_client()
+            if self._ollama_client is not None:
+                ollama = self._ollama_client
+            else:
+                # Fast <50ms TCP probe so dead Ollama never stalls for 2000ms
+                ollama_reachable = False
+                try:
+                    import socket as _sock
+                    from urllib.parse import urlparse as _up
+                    _u = _up((getattr(self.settings, 'ollama_base_url', '') or 'http://127.0.0.1:11434').strip())
+                    _host = _u.hostname or '127.0.0.1'
+                    _port = _u.port or 11434
+                    with _sock.create_connection((_host, _port), timeout=0.05):
+                        ollama_reachable = True
+                except Exception:
+                    ollama_reachable = False
+                ollama = self._ensure_ollama_client() if ollama_reachable else None
             if ollama is not None:
                 try:
                     final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(

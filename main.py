@@ -64,6 +64,9 @@ from tools.registry import ToolRegistry
 from tools.system_tools import register_system_tools
 from tools.memory_tools import register_memory_tools
 from tools.app_tools import register_app_tools
+from tools.windows_launcher import register_windows_launcher_tools
+from tools.discord_desktop import register_discord_desktop_tools
+from tools.vision_fallback import register_desktop_ui_tools
 from tools.web_media_tools import register_web_media_tools
 from tools.vision_tools import register_vision_tools
 from tools.workspace_tools import register_workspace_tools
@@ -124,6 +127,7 @@ def build_runtime():
     register_system_tools(registry)
     register_memory_tools(registry, memory)
     register_app_tools(registry)
+    register_windows_launcher_tools(registry)
     register_web_media_tools(registry, settings)
     register_vision_tools(registry, settings, privacy=privacy)
     register_workspace_tools(registry, settings)
@@ -132,6 +136,8 @@ def build_runtime():
     register_contact_tools(registry, contacts)
     email_hub = register_email_tools(registry, settings, contacts=contacts, bus=bus)
     agent = Agent(settings=settings, bus=bus, state=state, registry=registry, memory=memory, safety=safety)
+    register_discord_desktop_tools(registry, agent=agent)
+    register_desktop_ui_tools(registry, agent=agent)
     agent.productivity = productivity
     agent.focus_shield = focus_shield
     agent.privacy_controller = privacy
@@ -572,12 +578,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--tray', action='store_true', help='Enable system tray controls (optional; requires pystray+Pillow)')
     p.add_argument('--enroll-voice', action='store_true', help='Enroll local voiceprint (records 4 phrases)')
     p.add_argument('--doctor', action='store_true', help='Run system diagnostics (LLM/audio/TTS/voiceprint/Ollama/Telegram/MCP)')
+    p.add_argument('--demo', action='store_true', help='Run in safe demo mode (mock inbox/contacts, forces COMMS_DRY_RUN=true)')
     return p
 
 
 def main() -> int:
     setup_logging()
     args = build_parser().parse_args()
+    if args.demo:
+        os.environ['ULTRON_DEMO_MODE'] = '1'
+        os.environ['COMMS_DRY_RUN'] = 'true'
     if args.doctor:
         return run_doctor_mode()
     if args.enroll_voice:

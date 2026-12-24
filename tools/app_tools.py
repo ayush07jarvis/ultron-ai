@@ -35,35 +35,28 @@ def _launch(cmd: list[str]) -> bool:
 
 
 def open_application(name: str) -> dict:
+    from tools.windows_launcher import open_app
+    res = open_app(name)
+    if res.get('opened'):
+        return {'ok': True, 'opened': True, 'app': res.get('matched_name', name), 'method': res.get('method')}
+    # Legacy APP_MAP fallback only if explicitly matched to an existing executable
     key = name.strip().lower()
     candidates = APP_MAP.get(key)
     if candidates:
-        # handle special discord
-        if key == 'discord':
-            if os.path.exists(candidates[0]):
-                return {'ok': _launch(candidates), 'app': name}
-        # try candidates
+        if key == 'discord' and os.path.exists(candidates[0]):
+            return {'ok': _launch(candidates), 'app': name, 'method': 'legacy_map'}
         for c in candidates:
-            if isinstance(c, str) and (os.path.sep in c or c.endswith('.exe')):
-                if os.path.exists(c):
-                    return {'ok': _launch([c]), 'app': name}
-            else:
-                if _launch([c]):
-                    return {'ok': True, 'app': name}
-    # fallback: try start
-    try:
-        subprocess.Popen(['cmd', '/c', 'start', '', name], shell=False)
-        return {'ok': True, 'app': name, 'fallback': True}
-    except Exception as e:
-        return {'ok': False, 'app': name, 'error': str(e)}
+            if isinstance(c, str) and (os.path.sep in c or c.endswith('.exe')) and os.path.exists(c):
+                return {'ok': _launch([c]), 'app': name, 'method': 'legacy_map'}
+    return res
 
 
 def open_folder(path: str) -> dict:
-    p = Path(path).expanduser()
-    if not p.exists():
-        return {'ok': False, 'error': f'Path not found: {path}'}
-    subprocess.Popen(['explorer', str(p)])
-    return {'ok': True, 'path': str(p)}
+    from tools.windows_launcher import open_file_or_folder
+    res = open_file_or_folder(path)
+    if res.get('opened'):
+        return {'ok': True, 'opened': True, 'path': res.get('matched_name', path)}
+    return {'ok': False, 'opened': False, 'error': res.get('error', f'Path not found: {path}')}
 
 
 def launch_steam_game(game_name_or_id: str) -> dict:

@@ -394,18 +394,93 @@ def check_whatsapp() -> dict[str, Any]:
         return {"name":"WhatsApp (Cloud API)","status":"PASS","detail":detail}
     except Exception as e:
         return {"name":"WhatsApp (Cloud API)","status":"WARN","detail":f"check failed: {str(e)[:120]}"}
+def check_keyring() -> dict[str, Any]:
+    try:
+        from core import secrets
+        avail = secrets.keyring_available()
+        if avail:
+            return {"name": "Keyring (Secrets)", "status": "PASS", "detail": "Windows Credential Manager / keyring available"}
+        return {"name": "Keyring (Secrets)", "status": "WARN", "detail": "keyring not installed (env fallback active)"}
+    except Exception as e:
+        return {"name": "Keyring (Secrets)", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
+def check_media_smtc() -> dict[str, Any]:
+    try:
+        from integrations import media_smtc
+        if media_smtc.is_available():
+            return {"name": "Media SMTC (Zero-Auth)", "status": "PASS", "detail": "winrt-Windows.Media.Control available"}
+        return {"name": "Media SMTC (Zero-Auth)", "status": "WARN", "detail": "NOT INSTALLED (optional: winrt-Windows.Media.Control)"}
+    except Exception as e:
+        return {"name": "Media SMTC (Zero-Auth)", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
+def check_web_whatsapp() -> dict[str, Any]:
+    try:
+        from core.onboarding import whatsapp_profile_dir
+        p = whatsapp_profile_dir()
+        if p.exists():
+            return {"name": "Web WhatsApp Profile", "status": "PASS", "detail": f"isolated profile exists at {p}"}
+        return {"name": "Web WhatsApp Profile", "status": "WARN", "detail": "NOT CONFIGURED (optional isolated profile)"}
+    except Exception as e:
+        return {"name": "Web WhatsApp Profile", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
+def check_composio_mcp() -> dict[str, Any]:
+    try:
+        from core.onboarding import get_onboarding_status
+        from core import secrets
+        st = get_onboarding_status()["modules"]["composio_mcp"]
+        if not st.get("enabled"):
+            return {"name": "Composio MCP", "status": "WARN", "detail": "disabled (optional)"}
+        key_state = "set" if secrets.has_secret("composio_api_key", "COMPOSIO_API_KEY") else "missing"
+        return {"name": "Composio MCP", "status": "PASS", "detail": f"enabled; api_key={key_state}"}
+    except Exception as e:
+        return {"name": "Composio MCP", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
+def check_desktop_automation() -> dict[str, Any]:
+    try:
+        from tools import windows_launcher, desktop_control, uia_inspector
+        idx = windows_launcher.get_app_index()
+        dpi = desktop_control.set_dpi_awareness()
+        uia_ok = uia_inspector.is_uia_available()
+        pag_ok = desktop_control._get_pyautogui() is not None
+        try:
+            import mss  # noqa: F401
+            mss_ok = True
+        except Exception:
+            mss_ok = False
+        s = load_settings()
+        model = (getattr(s, "llm_model", "") or "").lower()
+        vision_ok = any(k in model for k in ("gemini", "gpt-4o", "gpt-4-turbo", "claude-3", "llava", "qwen2-vl", "vision"))
+        missing = [k for k, v in (("pywinauto", uia_ok), ("pyautogui", pag_ok), ("mss", mss_ok)) if not v]
+        detail = f"apps={len(idx)} dpi={'on' if dpi else 'off'} vision_model={'yes' if vision_ok else 'unknown'}"
+        if missing:
+            detail += f" missing={','.join(missing)}"
+            return {"name": "Desktop & App Launcher", "status": "WARN", "detail": detail}
+        return {"name": "Desktop & App Launcher", "status": "PASS", "detail": detail}
+    except Exception as e:
+        return {"name": "Desktop & App Launcher", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
 def run_doctor(as_dict: bool = False) -> tuple[list[dict[str, Any]], int]:
     checks: list[Callable[[], dict[str, Any]]] = [
         check_env_and_llm,
+        check_keyring,
         check_audio,
         check_tts,
         check_voiceprint,
         check_ollama,
+        check_media_smtc,
+        check_desktop_automation,
         check_telegram,
         check_email,
+        check_web_whatsapp,
         check_telephony,
         check_instagram,
         check_whatsapp,
+        check_composio_mcp,
         check_mcp,
     ]
     results: list[dict[str, Any]] = []

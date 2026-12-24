@@ -106,8 +106,10 @@ class SpeechListener:
                     if now - start > max_seconds:
                         break
                     try:
-                        frame = q.get(timeout=0.2)
+                        frame = q.get(timeout=0.05)
                     except queue.Empty:
+                        if started and (time.time() - last_voice >= silence_seconds):
+                            break
                         continue
                     is_speech = False
                     frame_energy = None
@@ -178,6 +180,7 @@ class SpeechListener:
             q.put(bytes(indata))
         try:
             with sd.RawInputStream(samplerate=self.sample_rate, blocksize=self.frame_samples, dtype='int16', channels=1, callback=callback, device=self._resolve_input_device()):
+                consec = 0
                 while time.time() - start < timeout_seconds:
                     try:
                         frame = q.get(timeout=0.1)
@@ -188,13 +191,21 @@ class SpeechListener:
                         if vad == 'energy':
                             samples = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
                             energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
-                            threshold = min(0.015, max(self.energy_threshold, getattr(self, '_noise_floor', 0.002) * 1.6))
+                            # Strict barge-in threshold so speaker echo does not interrupt TTS
+                            threshold = max(0.06, getattr(self, '_noise_floor', 0.002) * 4.5)
                             is_speech = energy > threshold
                         else:
-                            is_speech = vad.is_speech(frame, self.sample_rate)
+                            # Even with webrtcvad, require high energy so speaker playback doesn't self-barge
+                            samples = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32768.0
+                            energy = float(np.sqrt(np.mean(samples*samples) + 1e-9))
+                            is_speech = (energy > 0.045) and vad.is_speech(frame, self.sample_rate)
                     except Exception:
                         is_speech = False
                     if is_speech:
+                        consec += 1
+                    else:
+                        consec = 0
+                    if consec >= 4:
                         triggered = True
                         voiced.append(frame)
                         last_voice = time.time()
@@ -266,8 +277,9 @@ class SpeechListener:
             # Use whisper VAD filter when our own VAD is only energy-based (reduces silence hallucinations).
             use_vad_filter = (self._vad == 'energy')
             prompt = (
-                "Ultron assistant. Hey Ultron. Open notepad. Open calculator. What is the time. "
-                "System stats. Focus report. Privacy mode. Resume tracking. Standby."
+                "Ultron assistant. Hey Ultron. Open Discord. Join General VC. Leave VC. Disconnect. "
+                "Mute me on Discord. Deafen. Open Valorant. Open Downloads. Open Spotify. "
+                "What is the time. System stats. Set a timer for 20 minutes. Standby."
             )
             segments_iter, _ = model.transcribe(
                 audio,

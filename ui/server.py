@@ -23,6 +23,9 @@ from tools.registry import ToolRegistry
 from tools.system_tools import register_system_tools
 from tools.memory_tools import register_memory_tools
 from tools.app_tools import register_app_tools
+from tools.windows_launcher import register_windows_launcher_tools
+from tools.discord_desktop import register_discord_desktop_tools
+from tools.vision_fallback import register_desktop_ui_tools
 from tools.web_media_tools import register_web_media_tools
 from tools.vision_tools import register_vision_tools
 from tools.workspace_tools import register_workspace_tools
@@ -80,6 +83,7 @@ class UltronRuntime:
         register_system_tools(self.registry)
         register_memory_tools(self.registry, self.memory)
         register_app_tools(self.registry)
+        register_windows_launcher_tools(self.registry)
         register_web_media_tools(self.registry, self.settings)
         register_vision_tools(self.registry, self.settings, privacy=self.privacy)
         register_workspace_tools(self.registry, self.settings)
@@ -88,6 +92,8 @@ class UltronRuntime:
         register_contact_tools(self.registry, self.contacts)
         self.email_hub = register_email_tools(self.registry, self.settings, contacts=self.contacts, bus=self.bus)
         self.agent = Agent(self.settings, self.bus, self.state, self.registry, self.memory, self.safety)
+        register_discord_desktop_tools(self.registry, agent=self.agent)
+        register_desktop_ui_tools(self.registry, agent=self.agent)
         self.agent.productivity = self.productivity
         self.agent.focus_shield = self.focus_shield
         self.agent.privacy_controller = self.privacy
@@ -890,6 +896,60 @@ async def api_calls_hangup(request: Request):
         body = {}
     call_id = str((body or {}).get('call_id') or '')
     return telephony.hangup_call(call_id)
+
+
+# --- Milestone 16: Zero-Config Onboarding API (never returns secrets) --------
+
+@app.get('/api/onboarding/status')
+async def api_onboarding_status():
+    from core.onboarding import get_onboarding_status
+    return get_onboarding_status(prefs=runtime.user_prefs)
+
+
+@app.post('/api/onboarding/permission')
+async def api_onboarding_permission(request: Request):
+    from core.onboarding import set_permission
+    data = await request.json()
+    module = str(data.get('module') or '')
+    action = str(data.get('action') or '')
+    res = set_permission(module, action, prefs=runtime.user_prefs)
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+@app.post('/api/onboarding/email/test-and-save')
+async def api_onboarding_email_save(request: Request):
+    from core.onboarding import setup_gmail_app_password
+    data = await request.json()
+    res = setup_gmail_app_password(
+        email=str(data.get('email') or ''),
+        app_password=str(data.get('app_password') or ''),
+        poll_interval=int(data.get('poll_interval', 120) or 120),
+        dry_run=bool(data.get('dry_run', True)),
+        prefs=runtime.user_prefs,
+    )
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+@app.post('/api/onboarding/composio/configure')
+async def api_onboarding_composio(request: Request):
+    from core.onboarding import configure_composio, DEFAULT_COMPOSIO_MCP_URL
+    data = await request.json()
+    res = configure_composio(
+        enabled=bool(data.get('enabled', False)),
+        mcp_url=str(data.get('mcp_url') or DEFAULT_COMPOSIO_MCP_URL),
+        api_key=data.get('api_key'),
+        prefs=runtime.user_prefs,
+    )
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+@app.post('/api/onboarding/open-link')
+async def api_onboarding_open_link(request: Request):
+    from core.onboarding import open_allowlisted_link
+    data = await request.json()
+    res = open_allowlisted_link(str(data.get('link_id') or ''))
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
 
 def create_app() -> FastAPI:
     return app

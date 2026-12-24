@@ -3,6 +3,7 @@ python-dotenv>=1.0.1
 pydantic>=2.7.0
 pydantic-settings>=2.3.0
 psutil>=5.9.8
+keyring>=25.0.0
 
 # LLM (OpenAI-compatible client; works with Gemini/OpenAI/Ollama endpoints)
 openai>=1.40.0
@@ -26,9 +27,11 @@ requests>=2.32.0
 beautifulsoup4>=4.12.3
 duckduckgo-search>=6.2.0
 
-# Vision (Milestone 3)
+# Vision & Desktop Automation (Milestone 3 / Milestone 17)
 mss>=9.0.1
 Pillow>=10.4.0
+pywinauto>=0.6.8; platform_system=="Windows"
+pyautogui>=0.9.54; platform_system=="Windows"
 
 # HUD (Milestone 4)
 fastapi>=0.111.0

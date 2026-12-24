@@ -99,7 +99,16 @@ def test_contact_store_crud_and_resolution(tmp_path):
 
 def test_email_hub_graceful_disable(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('IMAP_HOST', '')
+    monkeypatch.setenv('IMAP_USER', '')
+    monkeypatch.setenv('IMAP_PASSWORD', '')
+    monkeypatch.setenv('SMTP_HOST', '')
+    monkeypatch.setenv('SMTP_USER', '')
+    monkeypatch.setenv('SMTP_PASSWORD', '')
     s = load_settings()
+    s.imap_host = ''
+    s.imap_user = ''
+    s.imap_password = ''
     hub = EmailHub(s, contacts=None, bus=None)
     r = hub.list_emails()
     assert r['ok'] is False

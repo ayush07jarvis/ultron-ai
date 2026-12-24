@@ -208,9 +208,10 @@ class VoiceLoop:
                 done.set()
 
         speak_task = asyncio.create_task(do_speak())
-        # monitor for barge-in
+        barge_enabled = bool(getattr(self.settings, 'barge_in_enabled', False))
+        # monitor for barge-in only when explicitly enabled (prevents speaker echo from cutting off TTS)
         while not done.is_set():
-            if self.tts.speaking:
+            if barge_enabled and self.tts.speaking and getattr(self.tts, '_playing', False):
                 if self.voiceprint.effective_mode() == 'strict':
                     barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
                 else:
@@ -230,7 +231,7 @@ class VoiceLoop:
             await asyncio.sleep(0.05)
         try:
             await speak_task
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             pass
         return not interrupted['value']
 
@@ -238,9 +239,10 @@ class VoiceLoop:
         """Speak sentences streamed from the agent; supports barge-in while audio plays."""
         interrupted = {'value': False}
         speak_task = asyncio.create_task(self.tts.speak_sentence_stream(sentence_q))
+        barge_enabled = bool(getattr(self.settings, 'barge_in_enabled', False))
         try:
             while not speak_task.done():
-                if self.tts.speaking and getattr(self.tts, '_playing', False):
+                if barge_enabled and self.tts.speaking and getattr(self.tts, '_playing', False):
                     if self.voiceprint.effective_mode() == 'strict':
                         barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
                     else:
@@ -257,18 +259,18 @@ class VoiceLoop:
                         speak_task.cancel()
                         break
                 await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            if self._stop.is_set():
+                raise
+            interrupted['value'] = True
+            self.tts.stop()
         finally:
-            if speak_task.done():
-                try:
-                    await speak_task
-                except Exception:
-                    pass
-            else:
+            if not speak_task.done():
                 speak_task.cancel()
-                try:
-                    await speak_task
-                except Exception:
-                    pass
+            try:
+                await speak_task
+            except (Exception, asyncio.CancelledError):
+                pass
         return not interrupted['value']
 
     async def handle_command_text(self, text: str, audio=None) -> bool:
@@ -344,10 +346,6 @@ class VoiceLoop:
             return False
 
         await self._set_state(AssistantState.THINKING, 'command')
-        try:
-            asyncio.create_task(asyncio.to_thread(self.tts.play_sfx, 'think'))
-        except Exception:
-            pass
         resp = None
         if getattr(self.agent, 'supports_streaming', False):
             sentence_q: asyncio.Queue = asyncio.Queue()
@@ -392,9 +390,12 @@ class VoiceLoop:
         except Exception:
             pass
         if not completed:
-            # barge-in happened
+            # barge-in happened: keep listening window open
+            self._active_until = time.time() + self.settings.listen_window_seconds
             await self._set_state(AssistantState.LISTENING, 'barge_in')
             return True
+        # Brief tail-reverb guard so speaker echo isn't captured as the next command
+        await asyncio.sleep(0.18)
         # after speaking, keep 60s listening window open
         self._active_until = time.time() + self.settings.listen_window_seconds
         await self._set_state(AssistantState.LISTENING, 'active_window')
@@ -403,7 +404,7 @@ class VoiceLoop:
     async def listen_and_handle_once(self, timeout: float = 8.0) -> bool:
         await self._set_state(AssistantState.LISTENING, 'listen')
         t0 = time.perf_counter()
-        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.32, 0.2)
+        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.22, 0.18)
         stt_ms = (time.perf_counter() - t0) * 1000
         if not result.text:
             return True
@@ -420,75 +421,88 @@ class VoiceLoop:
             print('No microphone/input device available. Falling back to text mode is recommended (python main.py --text).')
             return
         self.start_ptt_hotkey()
+        # Pre-warm Whisper model in background so first command has zero model-load lag
+        threading.Thread(target=self.listener._ensure_whisper, daemon=True, name='ultron-stt-warm').start()
         print(f"{self.settings.assistant_name} voice mode ready. Wake word: '{self.settings.wake_word}' (transcript-based) or PTT {self.settings.ptt_hotkey}. Say 'standby' to sleep.")
         await self._publish_voiceprint_status(None)
         await self._set_state(AssistantState.IDLE, 'startup')
         try:
             while not self._stop.is_set():
-                # active listening window
-                if time.time() < self._active_until:
-                    cont = await self.listen_and_handle_once(timeout=6.0)
-                    if not cont:
+                try:
+                    # active listening window
+                    if time.time() < self._active_until:
+                        cont = await self.listen_and_handle_once(timeout=6.0)
+                        if not cont:
+                            continue
+                        if time.time() >= self._active_until:
+                            await self._set_state(AssistantState.IDLE, 'window_timeout')
+                            self.ducker.restore()
                         continue
-                    if time.time() >= self._active_until:
-                        await self._set_state(AssistantState.IDLE, 'window_timeout')
-                        self.ducker.restore()
-                    continue
 
-                # idle wait for PTT
-                if self._ptt_event.is_set():
-                    self._ptt_event.clear()
-                    self.ducker.duck()
-                    self.tts.play_sfx('awaken')
+                    # idle wait for PTT
+                    if self._ptt_event.is_set():
+                        self._ptt_event.clear()
+                        self.ducker.duck()
+                        self.tts.play_sfx('awaken')
+                        self._active_until = time.time() + self.settings.listen_window_seconds
+                        await self._set_state(AssistantState.LISTENING, 'ptt')
+                        continue
+
+                    # wake-word via short listen cycles (best-effort transcript mode)
+                    if self.settings.wake_word_enabled:
+                        result = await asyncio.to_thread(self.listener.listen_for_speech, 2.2, 0.22, 0.15)
+                        if result.text:
+                            logger.info('Idle heard: %s', result.text)
+                            if self.wake.heard_wake_word(result.text):
+                                if self.voiceprint.effective_mode() == 'strict':
+                                    vp = self._verify_voice(getattr(result, 'audio', None))
+                                    await self._publish_voiceprint_status(vp)
+                                    if not vp.matched:
+                                        logger.info('Wake word rejected by voiceprint (score=%.3f)', vp.score)
+                                        continue
+                                cmd = self.wake.extract_command_after_wake(result.text)
+                                self.ducker.duck()
+                                self.tts.play_sfx('awaken')
+                                self._active_until = time.time() + self.settings.listen_window_seconds
+                                # First-wake daily briefing (once per day)
+                                if not cmd:
+                                    try:
+                                        briefing = getattr(self.agent, 'briefing', None) or self.briefing
+                                        fs = getattr(self.agent, 'focus_shield', None)
+                                        if briefing:
+                                            if fs and fs.is_active():
+                                                # Hold proactive briefing while focus shield active
+                                                b = briefing.build_briefing()
+                                                if not briefing._get_last_date() == briefing._today():
+                                                    briefing._set_last_date(briefing._today())
+                                                    fs.hold_alert('daily_briefing', {'text': b.get('text','Daily briefing ready.'), 'data': b, 'proactive': True})
+                                                    await self.bus.publish('proactive_held', {'kind': 'daily_briefing', 'payload': {'text': b.get('text','')}})
+                                            else:
+                                                b = await briefing.maybe_deliver_first_wake()
+                                                if b and b.get('text'):
+                                                    await self._set_state(AssistantState.SPEAKING, 'daily_briefing')
+                                                    await self._speak_with_barge_in(b['text'])
+                                                    await self._set_state(AssistantState.LISTENING, 'active_window')
+                                                    continue
+                                    except Exception as e:
+                                        logger.warning('Daily briefing failed (isolated): %s', e)
+                                if cmd:
+                                    await self.handle_command_text(cmd, audio=getattr(result, 'audio', None))
+                                else:
+                                    await self._set_state(AssistantState.LISTENING, 'wake_word')
+                        continue
+
+                    await asyncio.sleep(0.1)
+                except asyncio.CancelledError:
+                    if self._stop.is_set():
+                        raise
+                    logger.warning('Voice turn cancelled; keeping listening loop alive.')
                     self._active_until = time.time() + self.settings.listen_window_seconds
-                    await self._set_state(AssistantState.LISTENING, 'ptt')
-                    continue
-
-                # wake-word via short listen cycles (best-effort transcript mode)
-                if self.settings.wake_word_enabled:
-                    result = await asyncio.to_thread(self.listener.listen_for_speech, 2.2, 0.35, 0.15)
-                    if result.text:
-                        logger.info('Idle heard: %s', result.text)
-                        if self.wake.heard_wake_word(result.text):
-                            if self.voiceprint.effective_mode() == 'strict':
-                                vp = self._verify_voice(getattr(result, 'audio', None))
-                                await self._publish_voiceprint_status(vp)
-                                if not vp.matched:
-                                    logger.info('Wake word rejected by voiceprint (score=%.3f)', vp.score)
-                                    continue
-                            cmd = self.wake.extract_command_after_wake(result.text)
-                            self.ducker.duck()
-                            self.tts.play_sfx('awaken')
-                            self._active_until = time.time() + self.settings.listen_window_seconds
-                            # First-wake daily briefing (once per day)
-                            if not cmd:
-                                try:
-                                    briefing = getattr(self.agent, 'briefing', None) or self.briefing
-                                    fs = getattr(self.agent, 'focus_shield', None)
-                                    if briefing:
-                                        if fs and fs.is_active():
-                                            # Hold proactive briefing while focus shield active
-                                            b = briefing.build_briefing()
-                                            if not briefing._get_last_date() == briefing._today():
-                                                briefing._set_last_date(briefing._today())
-                                                fs.hold_alert('daily_briefing', {'text': b.get('text','Daily briefing ready.'), 'data': b, 'proactive': True})
-                                                await self.bus.publish('proactive_held', {'kind': 'daily_briefing', 'payload': {'text': b.get('text','')}})
-                                        else:
-                                            b = await briefing.maybe_deliver_first_wake()
-                                            if b and b.get('text'):
-                                                await self._set_state(AssistantState.SPEAKING, 'daily_briefing')
-                                                await self._speak_with_barge_in(b['text'])
-                                                await self._set_state(AssistantState.LISTENING, 'active_window')
-                                                continue
-                                except Exception as e:
-                                    logger.warning('Daily briefing failed (isolated): %s', e)
-                            if cmd:
-                                await self.handle_command_text(cmd, audio=getattr(result, 'audio', None))
-                            else:
-                                await self._set_state(AssistantState.LISTENING, 'wake_word')
-                    continue
-
-                await asyncio.sleep(0.2)
+                    await self._set_state(AssistantState.LISTENING, 'recovered')
+                except Exception as turn_err:
+                    logger.exception('Voice turn error (recovered): %s', turn_err)
+                    self._active_until = time.time() + self.settings.listen_window_seconds
+                    await self._set_state(AssistantState.LISTENING, 'recovered')
         except KeyboardInterrupt:
             print('\nStopping voice loop...')
         finally:
