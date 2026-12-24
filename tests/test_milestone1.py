@@ -28,7 +28,8 @@ def test_config_loads_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv('WAKE_WORD', 'ultron')
     monkeypatch.setenv('WORKSPACE_DIR', str(tmp_path / 'ws'))
     monkeypatch.delenv('LLM_API_KEY', raising=False)
-    s = Settings()
+    monkeypatch.delenv('VOICE_NAME', raising=False)
+    s = Settings(_env_file=None)
     assert s.assistant_name == 'ULTRON'
     assert s.wake_word == 'ultron'
     assert s.voice_name == 'en-US-ChristopherNeural'

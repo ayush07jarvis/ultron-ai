@@ -16,6 +16,7 @@ from voice.wake_word import WakeWordDetector
 
 def make_settings(tmp_path: Path) -> Settings:
     s = Settings(
+        _env_file=None,
         llm_api_key='',
         workspace_dir=tmp_path / 'workspace',
         data_dir=tmp_path / 'data',
@@ -27,7 +28,8 @@ def make_settings(tmp_path: Path) -> Settings:
     return s
 
 
-def test_config_has_voice_fields(tmp_path):
+def test_config_has_voice_fields(tmp_path, monkeypatch):
+    monkeypatch.delenv('VOICE_NAME', raising=False)
     s = make_settings(tmp_path)
     assert s.wake_word == 'ultron'
     assert s.voice_name == 'en-US-ChristopherNeural'
@@ -59,7 +61,8 @@ def test_ducker_noop_safe():
     d.restore()
 
 
-def test_voice_loop_import_and_construct(tmp_path):
+def test_voice_loop_import_and_construct(tmp_path, monkeypatch):
+    monkeypatch.delenv('VOICE_NAME', raising=False)
     s = make_settings(tmp_path)
     bus = EventBus()
     sm = StateMachine(bus)

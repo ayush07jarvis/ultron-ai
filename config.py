@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # Assistant
     assistant_name: str = Field(default='ULTRON')
     wake_word: str = Field(default='ultron')
-    voice_name: str = Field(default='en-US-EricNeural')
+    voice_name: str = Field(default='en-US-ChristopherNeural')
     workspace_dir: Path = Field(default=Path('./workspace'))
 
     # Feature flags
