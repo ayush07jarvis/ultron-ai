@@ -68,6 +68,10 @@ from tools.windows_launcher import register_windows_launcher_tools
 from tools.discord_desktop import register_discord_desktop_tools
 from tools.vision_fallback import register_desktop_ui_tools
 from tools.web_media_tools import register_web_media_tools
+from tools.web_search import register_web_search_tools
+from tools.web_reader import register_web_reader_tools
+from tools.web_research import register_web_research_tools
+from tools.web_browser import register_web_browser_tools
 from tools.vision_tools import register_vision_tools
 from tools.workspace_tools import register_workspace_tools
 from tools.productivity_tools import register_productivity_tools
@@ -129,10 +133,20 @@ def build_runtime():
     register_app_tools(registry)
     register_windows_launcher_tools(registry)
     register_web_media_tools(registry, settings)
+    register_web_search_tools(registry, prefs=getattr(settings, '_user_prefs', None))
+    register_web_reader_tools(registry)
+    register_web_research_tools(registry, bus=bus, prefs=getattr(settings, '_user_prefs', None))
+    register_web_browser_tools(registry)
     register_vision_tools(registry, settings, privacy=privacy)
     register_workspace_tools(registry, settings)
     productivity = register_productivity_tools(registry, settings, bus, focus_shield=focus_shield, register_send_email=False)
     contacts = ContactStore(settings.memory_db_path)
+    if os.environ.get('ULTRON_DEMO_MODE') == '1' or bool(getattr(settings, 'demo_mode', False)):
+        try:
+            from memory.contacts import seed_demo_contacts
+            seed_demo_contacts(contacts)
+        except Exception as e:
+            logging.getLogger(__name__).warning('Demo contacts seed failed: %s', e)
     register_contact_tools(registry, contacts)
     email_hub = register_email_tools(registry, settings, contacts=contacts, bus=bus)
     agent = Agent(settings=settings, bus=bus, state=state, registry=registry, memory=memory, safety=safety)
@@ -159,7 +173,7 @@ def build_runtime():
     register_rag_tools(registry, settings)
     try:
         mcp = MCPClientManager('mcp_servers.json', bus=bus)
-        mcp.start_and_register(registry)
+        mcp.start_and_register(registry, user_prefs=getattr(settings, '_user_prefs', None))
         agent.mcp_manager = mcp
     except Exception as e:
         logging.getLogger(__name__).warning('MCP init failed (isolated): %s', e)

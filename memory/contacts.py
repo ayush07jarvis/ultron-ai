@@ -216,3 +216,32 @@ class ContactStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+
+def seed_demo_contacts(store: ContactStore) -> int:
+    """Seed realistic mock contacts for --demo mode when the contact store is empty."""
+    if store.list_contacts(limit=1):
+        return 0
+    samples = [
+        {
+            "name": "Alex Rivera",
+            "aliases": "alex, squad lead",
+            "email": "alex.demo@example.com",
+            "phone_e164": "+15550101001",
+            "is_vip": True,
+            "notes": "Demo VIP contact",
+        },
+        {
+            "name": "Samira Chen",
+            "aliases": "sam, design",
+            "email": "samira.demo@example.com",
+            "phone_e164": "+15550101002",
+            "is_vip": False,
+            "notes": "Demo coworker",
+        },
+    ]
+    count = 0
+    for c in samples:
+        store.add_contact(**c)
+        count += 1
+    return count

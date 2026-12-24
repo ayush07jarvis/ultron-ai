@@ -504,6 +504,37 @@ def check_routines() -> dict[str, Any]:
         return {"name": "Routines & Abort Hotkey", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
 
 
+def check_web_search() -> dict[str, Any]:
+    try:
+        from core import secrets
+        from core.user_prefs import UserPrefs
+        prefs = UserPrefs("data/user_prefs.json")
+        prefs.load()
+        prov = str(prefs.data.get("web_search_provider") or "auto")
+        try:
+            import ddgs  # noqa: F401
+            ddgs_ok = True
+        except Exception:
+            ddgs_ok = False
+        try:
+            import trafilatura  # noqa: F401
+            traf_ok = True
+        except Exception:
+            traf_ok = False
+        try:
+            import httpx  # noqa: F401
+            httpx_ok = True
+        except Exception:
+            httpx_ok = False
+        tav = "set" if secrets.has_secret("tavily_api_key", "TAVILY_API_KEY") else "unset"
+        brv = "set" if secrets.has_secret("brave_api_key", "BRAVE_API_KEY") else "unset"
+        sx = "set" if prefs.data.get("searxng_url") else "unset"
+        detail = f"provider={prov} ddgs={'ok' if ddgs_ok else 'missing'} trafilatura={'ok' if traf_ok else 'missing'} httpx={'ok' if httpx_ok else 'missing'} tavily={tav} brave={brv} searxng={sx}"
+        return {"name": "Web Search & Reader", "status": "PASS" if (ddgs_ok and traf_ok and httpx_ok) else "WARN", "detail": detail}
+    except Exception as e:
+        return {"name": "Web Search & Reader", "status": "WARN", "detail": f"check failed: {type(e).__name__}"}
+
+
 def run_doctor(as_dict: bool = False) -> tuple[list[dict[str, Any]], int]:
     checks: list[Callable[[], dict[str, Any]]] = [
         check_env_and_llm,
@@ -515,6 +546,7 @@ def run_doctor(as_dict: bool = False) -> tuple[list[dict[str, Any]], int]:
         check_media_smtc,
         check_desktop_automation,
         check_routines,
+        check_web_search,
         check_telegram,
         check_email,
         check_web_whatsapp,

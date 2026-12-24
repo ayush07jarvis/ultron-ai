@@ -3,6 +3,7 @@
 import email
 import imaplib
 import logging
+import os
 import re
 import smtplib
 import threading
@@ -172,7 +173,50 @@ class EmailHub:
                 pass
 
     def list_emails(self, folder: str = "INBOX", unread_only: bool = True, limit: int = 10) -> dict[str, Any]:
+        is_demo = os.environ.get("ULTRON_DEMO_MODE") == "1" or bool(getattr(self.settings, "demo_mode", False))
         if not self.configured_imap():
+            if is_demo:
+                demo_items = [
+                    {
+                        "id": "demo-1",
+                        "from": "Alex Rivera <alex.demo@example.com>",
+                        "from_email": "alex.demo@example.com",
+                        "subject": "[VIP] Squad session tonight at 9 PM",
+                        "date": "2026-12-24 10:00",
+                        "unread": True,
+                        "vip": True,
+                    },
+                    {
+                        "id": "demo-2",
+                        "from": "Samira Chen <samira.demo@example.com>",
+                        "from_email": "samira.demo@example.com",
+                        "subject": "HUD layout review & feedback",
+                        "date": "2026-12-24 09:15",
+                        "unread": True,
+                        "vip": False,
+                    },
+                    {
+                        "id": "demo-3",
+                        "from": "ULTRON Demo <noreply@example.com>",
+                        "from_email": "noreply@example.com",
+                        "subject": "Welcome to ULTRON Safe Demo Mode",
+                        "date": "2026-12-24 08:30",
+                        "unread": False,
+                        "vip": False,
+                    },
+                ]
+                filtered = [x for x in demo_items if (not unread_only or x["unread"])][:max(1, int(limit or 10))]
+                card = {
+                    "kind": "email_inbox",
+                    "title": f"Demo Email Inbox ({folder})",
+                    "folder": folder,
+                    "unread_only": unread_only,
+                    "count": len(filtered),
+                    "items": filtered,
+                    "demo": True,
+                }
+                self._publish_artifact(card)
+                return {"ok": True, "demo": True, "dry_run": True, "folder": folder, "unread_only": unread_only, "count": len(filtered), "emails": filtered, "artifact": card}
             return {"ok": False, "error": "IMAP not configured (set IMAP_HOST/IMAP_USER/IMAP_PASSWORD)"}
         limit = max(1, min(int(limit or 10), 50))
         folder = (folder or "INBOX").strip() or "INBOX"

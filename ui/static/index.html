@@ -146,6 +146,7 @@
       <div style="display:flex;gap:8px;align-items:center">
         <button class="hud-btn active" id="tabSettingsBtn">[S] SETTINGS</button>
         <button class="hud-btn" id="tabRoutinesBtn">ROUTINES</button>
+        <button class="hud-btn" id="tabIntegrationsBtn">INTEGRATIONS</button>
       </div>
       <button class="hud-btn" id="settingsCloseBtn">CLOSE</button>
     </div>
@@ -205,6 +206,41 @@
           <span id="rtSaveMsg" class="small"></span>
         </div>
       </div>
+    </div>
+    <div id="settingsIntegrationsPane" style="display:none">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <div class="small">First-Run Setup / Integrations (zero API keys required for core).</div>
+        <button id="skipAllLaunchBtn" class="hud-btn" style="border-color:#C7A866;color:#E7D29A">Skip All &amp; Launch Core ULTRON</button>
+      </div>
+      <div id="integrationsCards" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"></div>
+      <div style="border-top:1px solid rgba(244,241,234,0.1);padding-top:8px">
+        <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A] mb-2">WEB SEARCH PROVIDER (OPTIONAL)</div>
+        <div class="row"><label>PROVIDER</label><select id="wsProviderSelect" class="device-select"><option value="auto">auto (Zero-Key Cascade)</option><option value="ddgs">ddgs (Zero-Key)</option><option value="tavily">tavily (Key)</option><option value="brave">brave (Key)</option><option value="searxng">searxng (Self-Hosted)</option></select></div>
+        <input id="wsSearxngInput" type="url" placeholder="SearXNG URL (optional, e.g. http://127.0.0.1:8080/search?format=json)" class="device-select" style="width:100%;margin-bottom:6px">
+        <input id="wsTavilyKeyInput" type="password" placeholder="Tavily API key (optional, stored in keyring)" class="device-select" style="width:100%;margin-bottom:6px">
+        <input id="wsBraveKeyInput" type="password" placeholder="Brave Search API key (optional, stored in keyring)" class="device-select" style="width:100%;margin-bottom:6px">
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="wsSaveBtn" class="hud-btn">SAVE SEARCH CONFIG</button>
+          <span id="wsSaveMsg" class="small"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2-Field Gmail App Password Modal (Milestone 16) -->
+  <div id="gmailSetupModal" class="hud-panel rounded-2xl p-4" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 32px));z-index:80;border:1px solid rgba(199,168,102,0.5)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <div class="font-mono text-[10px] tracking-[0.14em] text-[#B5985A]">GMAIL APP PASSWORD WIZARD</div>
+      <button id="gmailModalCloseBtn" class="hud-btn">CLOSE</button>
+    </div>
+    <div class="small mb-2">Credentials are tested read-only and stored in Windows Credential Manager (never .env).</div>
+    <button id="openGoogleAppPassBtn" class="hud-btn" style="width:100%;margin-bottom:8px">Open Google App Passwords</button>
+    <input id="gmailEmailInput" type="email" placeholder="you@gmail.com" class="device-select" style="width:100%;margin-bottom:6px">
+    <input id="gmailPassInput" type="password" placeholder="16-char App Password" class="device-select" style="width:100%;margin-bottom:6px">
+    <div class="row" style="margin-bottom:8px"><label>DRY-RUN MODE</label><input id="gmailDryRunToggle" type="checkbox" checked><span class="small">Safe default</span></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button id="gmailTestSaveBtn" class="hud-btn" style="border-color:#3fb950;color:#3fb950">Test &amp; Save</button>
+      <span id="gmailModalMsg" class="small"></span>
     </div>
   </div>
 
@@ -539,17 +575,122 @@
   }
   const tabSettingsBtn = document.getElementById('tabSettingsBtn');
   const tabRoutinesBtn = document.getElementById('tabRoutinesBtn');
+  const tabIntegrationsBtn = document.getElementById('tabIntegrationsBtn');
+  function _switchSettingsTab(activeBtn, paneId){
+    [tabSettingsBtn, tabRoutinesBtn, tabIntegrationsBtn].forEach(b => { if(b) b.classList.remove('active'); });
+    if(activeBtn) activeBtn.classList.add('active');
+    ['settingsGeneralPane','settingsRoutinesPane','settingsIntegrationsPane'].forEach(id => {
+      const el = document.getElementById(id); if(el) el.style.display = (id===paneId ? 'block' : 'none');
+    });
+  }
   if(tabSettingsBtn && tabRoutinesBtn){
-    tabSettingsBtn.onclick = ()=>{
-      tabSettingsBtn.classList.add('active'); tabRoutinesBtn.classList.remove('active');
-      document.getElementById('settingsGeneralPane').style.display='block';
-      document.getElementById('settingsRoutinesPane').style.display='none';
+    tabSettingsBtn.onclick = ()=> _switchSettingsTab(tabSettingsBtn, 'settingsGeneralPane');
+    tabRoutinesBtn.onclick = ()=> { _switchSettingsTab(tabRoutinesBtn, 'settingsRoutinesPane'); loadRoutinesTab(); };
+  }
+  if(tabIntegrationsBtn){
+    tabIntegrationsBtn.onclick = ()=> { _switchSettingsTab(tabIntegrationsBtn, 'settingsIntegrationsPane'); loadIntegrationsTab(); };
+  }
+
+  // ---------- Milestone 16: HUD Onboarding / Integrations Tab & Gmail Modal ----------
+  const MODULE_LABELS = {
+    local_ai: {title:'Local AI (Ollama)', desc:'Private offline LLM via winget + qwen2.5:3b'},
+    media_smtc: {title:'Windows Media Control (SMTC)', desc:'Zero-auth Spotify, YouTube & VLC playback'},
+    email_local: {title:'Private Email Hub (Gmail)', desc:'IMAP/SMTP via 16-char App Password + keyring'},
+    web_whatsapp: {title:'WhatsApp Web (Isolated)', desc:'On-demand Playwright profile, zero personal cookies'},
+    composio_mcp: {title:'1-Click Cloud Apps (Composio MCP)', desc:'Optional OAuth SaaS pack via connect.composio.dev'}
+  };
+  function _pillColor(st){
+    if(st==='Connected') return '#3fb950';
+    if(st==='Ready') return '#58a6ff';
+    if(st==='Dry-Run') return '#d29922';
+    return '#8b949e';
+  }
+  async function loadIntegrationsTab(){
+    const box = document.getElementById('integrationsCards');
+    if(!box) return;
+    try{
+      const r = await fetch('/api/onboarding/status'); const data = await r.json();
+      const mods = data.modules || {};
+      box.innerHTML = Object.entries(MODULE_LABELS).map(([k, meta]) => {
+        const m = mods[k] || {}; const st = m.status || 'Not Configured'; const col = _pillColor(st);
+        const extra = k==='email_local'
+          ? `<button class="hud-btn" onclick="window._openGmailModal()">SETUP GMAIL</button>`
+          : (k==='composio_mcp' ? `<button class="hud-btn" onclick="window._toggleComposio(${!m.enabled})">${m.enabled?'DISABLE':'ENABLE'}</button>` : '');
+        return `<div style="border:1px solid rgba(244,241,234,0.1);border-radius:8px;padding:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <div><strong style="color:#E7D29A;font-size:12px">${meta.title}</strong> <span style="font-size:10px;padding:1px 6px;border-radius:999px;border:1px solid ${col};color:${col}">${st}</span></div>
+            <div style="display:flex;gap:4px">
+              ${extra}
+              <button class="hud-btn" onclick="window._onbPerm('${k}','allow')">Allow</button>
+              <button class="hud-btn" onclick="window._onbPerm('${k}','deny')">Skip</button>
+            </div>
+          </div>
+          <div class="small" style="margin-top:3px">${meta.desc} (perm: ${m.permission||'not_asked'})</div>
+        </div>`;
+      }).join('');
+    }catch(e){ box.innerHTML='<div class="small">Failed to load integrations status.</div>'; }
+    try{
+      const r2 = await fetch('/api/onboarding/status'); const d2 = await r2.json();
+      const ws = d2.web_search || {};
+      const sel = document.getElementById('wsProviderSelect'); if(sel && ws.default_provider) sel.value = ws.default_provider;
+      const sx = document.getElementById('wsSearxngInput'); if(sx) sx.value = ws.searxng_url || '';
+      const tk = document.getElementById('wsTavilyKeyInput'); if(tk) tk.placeholder = ws.tavily_key_set ? 'Tavily key: SET in keyring (leave blank to keep)' : 'Tavily API key (optional, stored in keyring)';
+      const bk = document.getElementById('wsBraveKeyInput'); if(bk) bk.placeholder = ws.brave_key_set ? 'Brave key: SET in keyring (leave blank to keep)' : 'Brave Search API key (optional, stored in keyring)';
+    }catch(e){}
+  }
+  const wsSaveBtn = document.getElementById('wsSaveBtn');
+  if(wsSaveBtn){
+    wsSaveBtn.onclick = async ()=> {
+      const msg = document.getElementById('wsSaveMsg');
+      const payload = {
+        default_provider: document.getElementById('wsProviderSelect').value,
+        searxng_url: document.getElementById('wsSearxngInput').value.trim(),
+        tavily_api_key: document.getElementById('wsTavilyKeyInput').value,
+        brave_api_key: document.getElementById('wsBraveKeyInput').value
+      };
+      const r = await fetch('/api/onboarding/web-search/configure', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      const d = await r.json();
+      msg.textContent = d.ok ? 'Saved!' : (d.error || 'Error');
+      if(d.ok){ document.getElementById('wsTavilyKeyInput').value=''; document.getElementById('wsBraveKeyInput').value=''; loadIntegrationsTab(); }
     };
-    tabRoutinesBtn.onclick = ()=>{
-      tabRoutinesBtn.classList.add('active'); tabSettingsBtn.classList.remove('active');
-      document.getElementById('settingsGeneralPane').style.display='none';
-      document.getElementById('settingsRoutinesPane').style.display='block';
-      loadRoutinesTab();
+  }
+  window._onbPerm = async (mod, action) => {
+    await fetch('/api/onboarding/permission', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({module:mod, action})});
+    loadIntegrationsTab();
+  };
+  window._toggleComposio = async (enable) => {
+    await fetch('/api/onboarding/composio/configure', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:!!enable})});
+    loadIntegrationsTab();
+  };
+  window._openGmailModal = ()=> { document.getElementById('gmailSetupModal').style.display='block'; };
+  const gmClose = document.getElementById('gmailModalCloseBtn');
+  if(gmClose){ gmClose.onclick = ()=> { document.getElementById('gmailSetupModal').style.display='none'; }; }
+  const openAppPassBtn = document.getElementById('openGoogleAppPassBtn');
+  if(openAppPassBtn){
+    openAppPassBtn.onclick = async ()=> {
+      await fetch('/api/onboarding/open-link', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({link_id:'google_app_passwords'})});
+    };
+  }
+  const gmSaveBtn = document.getElementById('gmailTestSaveBtn');
+  if(gmSaveBtn){
+    gmSaveBtn.onclick = async ()=> {
+      const msg = document.getElementById('gmailModalMsg'); msg.textContent = 'Testing IMAP/SMTP...';
+      const payload = {
+        email: document.getElementById('gmailEmailInput').value.trim(),
+        app_password: document.getElementById('gmailPassInput').value,
+        dry_run: document.getElementById('gmailDryRunToggle').checked
+      };
+      const r = await fetch('/api/onboarding/email/test-and-save', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      const d = await r.json();
+      msg.textContent = d.ok ? 'Saved to Keyring!' : (d.error || 'Failed');
+      if(d.ok){ loadIntegrationsTab(); setTimeout(()=>{ document.getElementById('gmailSetupModal').style.display='none'; }, 1000); }
+    };
+  }
+  const skipAllBtn = document.getElementById('skipAllLaunchBtn');
+  if(skipAllBtn){
+    skipAllBtn.onclick = async ()=> {
+      await fetch('/api/onboarding/skip-all', {method:'POST'});
+      settingsDrawer.classList.remove('show');
     };
   }
 

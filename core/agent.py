@@ -31,7 +31,7 @@ class Agent:
     supports_streaming = True
 
     # Compact always-on tool set (only schemas sent to the LLM per request).
-    _BASE_TOOLS = ('web_search', 'fetch_webpage', 'get_comms_digest', 'remember_fact', 'recall_facts')
+    _BASE_TOOLS = ('web_search', 'read_webpage', 'get_comms_digest', 'remember_fact', 'recall_facts')
     _SYNONYMS = {
         'time': ('time', 'current', 'date'),
         'clock': ('time', 'current'),
@@ -161,16 +161,24 @@ class Agent:
         'look': ('look', 'see', 'screen', 'screenshot'),
         'vision': ('vision', 'see', 'screenshot'),
         'describe': ('describe', 'screen', 'screenshot'),
-        'web': ('web', 'webpage', 'search'),
-        'website': ('website', 'webpage', 'browser', 'fetch'),
-        'webpage': ('webpage', 'fetch', 'browser'),
-        'browser': ('browser', 'webpage', 'navigate', 'tabs'),
+        'web': ('web', 'webpage', 'search', 'research'),
+        'website': ('website', 'webpage', 'browser', 'read', 'open', 'url'),
+        'webpage': ('webpage', 'read', 'browser', 'active'),
+        'page': ('page', 'webpage', 'browser', 'active', 'read', 'article', 'tab'),
+        'article': ('article', 'page', 'webpage', 'browser', 'read', 'tab'),
+        'tab': ('tab', 'page', 'webpage', 'browser', 'read', 'active'),
+        'this': ('tab', 'page', 'active', 'browser'),
+        'browser': ('browser', 'webpage', 'tab', 'url', 'open', 'read'),
+        'deep': ('deep', 'research', 'search'),
+        'news': ('search', 'news', 'web'),
+        'link': ('open', 'url', 'browser'),
+        'url': ('open', 'url', 'browser', 'read', 'webpage'),
         'youtube': ('youtube', 'play'),
         'spotify': ('spotify', 'music', 'play'),
         'music': ('spotify', 'music', 'play'),
         'play': ('play', 'youtube', 'spotify'),
         'weather': ('web', 'search'),
-        'research': ('search', 'webpage', 'fetch'),
+        'research': ('deep', 'research', 'search', 'webpage', 'read'),
         'process': ('process', 'running', 'close'),
         'processes': ('process', 'running', 'close'),
         'workspace': ('workspace', 'index', 'query', 'files'),
@@ -798,7 +806,9 @@ class Agent:
         return (
             f"You are {self.settings.assistant_name}, a concise JARVIS-style desktop assistant. "
             "Reply in 1-3 short spoken-style sentences. Use tools when needed—never pretend an action succeeded without calling a tool. "
-            "Use open_app / open_file_or_folder for apps/folders, discord_join_vc / discord_leave_vc / discord_toggle_mute / discord_toggle_deafen / discord_open_channel for Discord desktop, "
+            "Use open_app / open_file_or_folder for apps/folders, read_active_browser_tab to summarize or answer questions about the currently open browser tab, "
+            "web_search for quick lookups, read_webpage for reading a single URL, deep_research for multi-source synthesis with citations, open_url_in_browser to open a link, "
+            "discord_join_vc / discord_leave_vc / discord_toggle_mute / discord_toggle_deafen / discord_open_channel for Discord desktop, "
             "and click_ui_element for clicking UI buttons. "
             "If a request is destructive or unclear, ask for confirmation.\n\n"
             f"Known facts:\n{facts_text}"

@@ -310,6 +310,34 @@ def test_composio_connection(mcp_url: Optional[str] = None, timeout: float = 4.0
 
 # --- Aggregated Status (NO SECRETS) ----------------------------------------
 
+def configure_web_search(
+    default_provider: str = "auto",
+    searxng_url: Optional[str] = None,
+    tavily_api_key: Optional[str] = None,
+    brave_api_key: Optional[str] = None,
+    prefs: Optional[UserPrefs] = None,
+) -> dict[str, Any]:
+    p = _load_prefs(prefs)
+    prov = (default_provider or "auto").strip().lower()
+    if prov not in ("auto", "ddgs", "tavily", "brave", "searxng"):
+        return {"ok": False, "error": f"Unsupported provider '{default_provider}'."}
+    patch: dict[str, Any] = {"web_search_provider": prov}
+    if searxng_url is not None:
+        patch["searxng_url"] = searxng_url.strip()
+    if tavily_api_key is not None and tavily_api_key.strip() != "":
+        secrets.set_secret("tavily_api_key", tavily_api_key.strip())
+    if brave_api_key is not None and brave_api_key.strip() != "":
+        secrets.set_secret("brave_api_key", brave_api_key.strip())
+    p.update(patch)
+    return {
+        "ok": True,
+        "default_provider": p.data.get("web_search_provider", "auto"),
+        "searxng_url": p.data.get("searxng_url", ""),
+        "tavily_key_set": secrets.has_secret("tavily_api_key", "TAVILY_API_KEY"),
+        "brave_key_set": secrets.has_secret("brave_api_key", "BRAVE_API_KEY"),
+    }
+
+
 def get_onboarding_status(prefs: Optional[UserPrefs] = None) -> dict[str, Any]:
     p = _load_prefs(prefs)
     perms = dict(p.data.get("onboarding_permissions") or {})
@@ -365,5 +393,11 @@ def get_onboarding_status(prefs: Optional[UserPrefs] = None) -> dict[str, Any]:
                 "mcp_url": str(p.data.get("composio_mcp_url") or DEFAULT_COMPOSIO_MCP_URL),
                 "api_key_set": composio_key_set,
             },
+        },
+        "web_search": {
+            "default_provider": str(p.data.get("web_search_provider") or "auto"),
+            "searxng_url": str(p.data.get("searxng_url") or ""),
+            "tavily_key_set": secrets.has_secret("tavily_api_key", "TAVILY_API_KEY"),
+            "brave_key_set": secrets.has_secret("brave_api_key", "BRAVE_API_KEY"),
         },
     }

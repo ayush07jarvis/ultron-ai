@@ -211,11 +211,73 @@ class MCPClientManager:
                 logger.warning('Skipping invalid MCP server config: %s', s)
         return out
 
-    def start_and_register(self, registry: ToolRegistry) -> list[str]:
+    def _register_composio_http(self, registry: ToolRegistry, user_prefs: Any = None) -> list[str]:
+        """Register optional Composio streamable-HTTP MCP tools if enabled in prefs."""
+        try:
+            if user_prefs is None:
+                from core.user_prefs import UserPrefs
+                user_prefs = UserPrefs('data/user_prefs.json')
+                user_prefs.load()
+            data = getattr(user_prefs, 'data', {}) or {}
+            if not bool(data.get('composio_enabled', False)):
+                return []
+            mcp_url = str(data.get('composio_mcp_url') or 'https://connect.composio.dev/mcp').strip()
+            if not mcp_url:
+                return []
+
+            from core import secrets
+            api_key = secrets.get_secret('composio_api_key', env_fallback='COMPOSIO_API_KEY')
+            headers: dict[str, str] = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+            if api_key:
+                headers['Authorization'] = f'Bearer {api_key}'
+
+            import requests
+            payload = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {}}
+            resp = requests.post(mcp_url, json=payload, headers=headers, timeout=3.0)
+            if resp.status_code >= 400:
+                logger.warning('Composio MCP unreachable (HTTP %s); skipping.', resp.status_code)
+                return []
+            body = resp.json() if resp.content else {}
+            tools = ((body.get('result') or {}).get('tools') or []) if isinstance(body, dict) else []
+            added: list[str] = []
+            for t in tools:
+                if not isinstance(t, dict) or not t.get('name'):
+                    continue
+                rname = str(t['name'])
+                tname = f"mcp_composio_{rname}".replace('-', '_')
+                desc = str(t.get('description') or f'Composio MCP tool {rname}')
+                schema = t.get('inputSchema') or {'type': 'object', 'properties': {}}
+
+                def _make_http_caller(remote=rname, url=mcp_url, hdrs=dict(headers)):
+                    def _call(**kwargs):
+                        r = requests.post(
+                            url,
+                            json={'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': remote, 'arguments': kwargs}},
+                            headers=hdrs,
+                            timeout=12.0,
+                        )
+                        return r.json() if r.content else {'ok': r.ok, 'status': r.status_code}
+                    return _call
+
+                if not registry.get(tname):
+                    registry.register(Tool(
+                        name=tname,
+                        description=f"[MCP:composio] {desc}",
+                        parameters=schema,
+                        handler=_make_http_caller(),
+                        tier=2,
+                        source='mcp:composio',
+                    ))
+                    added.append(tname)
+            return added
+        except Exception as exc:
+            logger.warning('Composio MCP init skipped (non-fatal): %s', exc)
+            return []
+
+    def start_and_register(self, registry: ToolRegistry, user_prefs: Any = None) -> list[str]:
         configs = self._load_configs()
         if not configs:
-            logger.info('No MCP servers configured.')
-            return []
+            logger.info('No stdio MCP servers configured.')
         for cfg in configs:
             try:
                 sup = MCPServerSupervisor(cfg, registry=registry, bus=self.bus)
@@ -231,6 +293,7 @@ class MCPClientManager:
                 self.clients[cfg.name] = sup.client
             except Exception as e:
                 logger.warning('MCP server %s supervisor init failed (isolated): %s', cfg.name, e)
+        self._register_composio_http(registry, user_prefs=user_prefs)
         # collect registered tool names from registry
         self.registered_tools = [t.name for t in registry.list_tools() if str(getattr(t, 'source', '')).startswith('mcp:')]
         return self.registered_tools

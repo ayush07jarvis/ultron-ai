@@ -42,10 +42,14 @@ DEFAULT_PREFS: dict[str, Any] = {
     # Milestone 18 multi-step voice routines + abort hotkey
     "abort_hotkey": "<ctrl>+<alt>+x",
     "routines": None,
+    # Milestone 20 zero-key web search provider cascade (non-secret)
+    "web_search_provider": "auto",  # auto|ddgs|tavily|brave|searxng
+    "searxng_url": "",
 }
 
 ONBOARDING_MODULES = ("local_ai", "media_smtc", "email_local", "web_whatsapp", "composio_mcp")
 PERMISSION_STATES = ("not_asked", "granted", "denied")
+WEB_SEARCH_PROVIDERS = ("auto", "ddgs", "tavily", "brave", "searxng")
 
 VOICE_CHOICES = [
     "en-US-ChristopherNeural",
@@ -147,6 +151,9 @@ def normalize_prefs(raw: dict[str, Any] | None) -> dict[str, Any]:
         out["routines"] = normalize_routines_map(raw.get("routines"))
     except Exception:
         out["routines"] = {}
+    wsp = str(raw.get("web_search_provider", out["web_search_provider"]) or "auto").strip().lower()
+    out["web_search_provider"] = wsp if wsp in WEB_SEARCH_PROVIDERS else "auto"
+    out["searxng_url"] = str(raw.get("searxng_url", out["searxng_url"]) or "").strip()
     return out
 
 

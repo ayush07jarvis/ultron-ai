@@ -60,6 +60,18 @@ cd ultron-ai
 | **WhatsApp Web (Playwright)** | Optional | Opt-in from HUD Settings | Isolated on-demand browser profile, one-time QR pairing — [Guide](docs/integrations/whatsapp-web.md) |
 | **1-Click Cloud Apps (Composio MCP)** | Optional | Opt-in from HUD Settings | Optional OAuth SaaS pack (Calendar, Drive, Notion, Slack, GitHub) — [Guide](docs/integrations/composio-mcp.md) |
 
+## Desktop Automation, Discord & Voice Routines
+
+- **Universal Windows Launcher (`open_app` / `open_file_or_folder`):** Indexes `Get-StartApps` UWP AUMIDs, Start Menu/Desktop `.lnk` shortcuts, Steam `.acf` games, and user folders (`Downloads`, `Desktop`, `Documents`, `Pictures`) with fuzzy matching.
+- **4-Tier Desktop Automation:**
+  1. **Tier 1:** Direct App / File / URI launcher (`tools/windows_launcher.py`)
+  2. **Tier 2:** DPI-aware window focus & foreground-locked input (`tools/desktop_control.py`, `pyautogui.FAILSAFE = True`)
+  3. **Tier 3:** Fast `pywinauto` UIA tree inspection (`tools/uia_inspector.py`)
+  4. **Tier 4:** Lightweight `mss` active-window Set-of-Mark vision fallback (`tools/vision_fallback.py`)
+- **ToS-Safe Discord Desktop Controller:** Join/leave VC, mute/deafen, toggle video/screenshare, answer/decline calls, open channels/DMs, send messages, search, and read screen (`tools/discord_desktop.py`) — zero API keys or self-bot tokens.
+- **Multi-Step Voice Routines & Emergency Stop:** Includes starter routines (`Gaming Mode`, `Work Mode`, `Movie Mode`), live HUD progress/abort bar, **ROUTINES** Settings tab, voice `"stop"`/`"abort"`, and global **`Ctrl+Alt+X`** emergency abort hotkey (`core/routines.py`, `core/abort_hotkey.py`).
+- **Deep Robotic Ultron Voice & STT Guessing:** `en-US-ChristopherNeural` with robotic pitch/resonance FX (`fx_enabled=true` by default), speaker-echo-safe voice loop, and phonetic/fuzzy STT normalization (`core/intent_normalizer.py`).
+
 ## Privacy & Security Model
 
 1. **Windows Credential Manager (`keyring`):** Secrets are stored under the `ULTRON` service namespace and never returned in API responses or `doctor.py` output.
@@ -73,8 +85,12 @@ cd ultron-ai
 # Run system diagnostics (redacts all secrets)
 python main.py --doctor
 
-# Run onboarding & core test suite
-python -m pytest tests/test_onboarding_m16.py -q
+# Run full test suite & linter
+ruff check .
+python -m pytest -q
+
+# Run pre-public repo & history secret audit
+.\scripts\audit_repo.ps1
 ```
 
 <details>

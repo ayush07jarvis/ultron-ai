@@ -28,6 +28,10 @@ from tools.windows_launcher import register_windows_launcher_tools
 from tools.discord_desktop import register_discord_desktop_tools
 from tools.vision_fallback import register_desktop_ui_tools
 from tools.web_media_tools import register_web_media_tools
+from tools.web_search import register_web_search_tools
+from tools.web_reader import register_web_reader_tools
+from tools.web_research import register_web_research_tools
+from tools.web_browser import register_web_browser_tools
 from tools.vision_tools import register_vision_tools
 from tools.workspace_tools import register_workspace_tools
 from tools.productivity_tools import register_productivity_tools
@@ -86,10 +90,20 @@ class UltronRuntime:
         register_app_tools(self.registry)
         register_windows_launcher_tools(self.registry)
         register_web_media_tools(self.registry, self.settings)
+        register_web_search_tools(self.registry, prefs=self.user_prefs)
+        register_web_reader_tools(self.registry)
+        register_web_research_tools(self.registry, bus=self.bus, prefs=self.user_prefs)
+        register_web_browser_tools(self.registry)
         register_vision_tools(self.registry, self.settings, privacy=self.privacy)
         register_workspace_tools(self.registry, self.settings)
         self.productivity = register_productivity_tools(self.registry, self.settings, self.bus, focus_shield=self.focus_shield, register_send_email=False)
         self.contacts = ContactStore(self.settings.memory_db_path)
+        if os.environ.get('ULTRON_DEMO_MODE') == '1' or bool(getattr(self.settings, 'demo_mode', False)):
+            try:
+                from memory.contacts import seed_demo_contacts
+                seed_demo_contacts(self.contacts)
+            except Exception as e:
+                logger.warning('Demo contacts seed failed: %s', e)
         register_contact_tools(self.registry, self.contacts)
         self.email_hub = register_email_tools(self.registry, self.settings, contacts=self.contacts, bus=self.bus)
         self.agent = Agent(self.settings, self.bus, self.state, self.registry, self.memory, self.safety)
@@ -154,7 +168,7 @@ class UltronRuntime:
         if getattr(self.settings, 'enable_mcp', False):
             try:
                 self.mcp = MCPClientManager('mcp_servers.json', bus=self.bus)
-                self.mcp.start_and_register(self.registry)
+                self.mcp.start_and_register(self.registry, user_prefs=self.user_prefs)
                 self.agent.mcp_manager = self.mcp
             except Exception as e:
                 self.mcp = None
@@ -965,6 +979,27 @@ async def api_onboarding_open_link(request: Request):
     from core.onboarding import open_allowlisted_link
     data = await request.json()
     res = open_allowlisted_link(str(data.get('link_id') or ''))
+    return JSONResponse(res, status_code=200 if res.get('ok') else 400)
+
+
+@app.post('/api/onboarding/skip-all')
+async def api_onboarding_skip_all():
+    if runtime.user_prefs:
+        runtime.user_prefs.update({'onboarding_skipped': True})
+    return {'ok': True, 'onboarding_skipped': True}
+
+
+@app.post('/api/onboarding/web-search/configure')
+async def api_onboarding_web_search(request: Request):
+    from core.onboarding import configure_web_search
+    data = await request.json()
+    res = configure_web_search(
+        default_provider=str(data.get('default_provider') or 'auto'),
+        searxng_url=data.get('searxng_url'),
+        tavily_api_key=data.get('tavily_api_key'),
+        brave_api_key=data.get('brave_api_key'),
+        prefs=runtime.user_prefs,
+    )
     return JSONResponse(res, status_code=200 if res.get('ok') else 400)
 
 

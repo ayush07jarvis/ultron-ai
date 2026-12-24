@@ -130,3 +130,82 @@ def test_onboarding_status_never_contains_secrets(tmp_path, monkeypatch):
     blob = str(status)
     assert "SUPER_SECRET_PASSWORD_123" not in blob
     assert "SUPER_SECRET_COMPOSIO_456" not in blob
+
+
+def test_hud_integrations_tab_and_skip_all_endpoint():
+    from fastapi.testclient import TestClient
+    from ui.server import app
+
+    with TestClient(app) as client:
+        r = client.get("/")
+        assert r.status_code == 200
+        html = r.text
+        assert 'id="tabIntegrationsBtn"' in html
+        assert 'id="skipAllLaunchBtn"' in html
+        assert 'id="gmailSetupModal"' in html
+        assert 'id="openGoogleAppPassBtn"' in html
+        assert 'id="gmailTestSaveBtn"' in html
+        assert 'id="jarvisOrbCanvas"' in html
+
+        r_onb = client.get("/api/onboarding/status")
+        assert r_onb.status_code == 200
+        assert "modules" in r_onb.json()
+
+        r_skip = client.post("/api/onboarding/skip-all")
+        assert r_skip.status_code == 200
+        assert r_skip.json()["onboarding_skipped"] is True
+
+
+def test_demo_mode_mock_contacts_and_inbox(tmp_path, monkeypatch):
+    from config import Settings
+    from memory.contacts import ContactStore, seed_demo_contacts
+    from tools.email_tools import EmailHub
+
+    monkeypatch.setenv("ULTRON_DEMO_MODE", "1")
+    cs = ContactStore(tmp_path / "demo.db")
+    added = seed_demo_contacts(cs)
+    assert added == 2
+    assert seed_demo_contacts(cs) == 0  # idempotent
+    assert len(cs.list_contacts()) == 2
+    cs.close()
+
+    s = Settings(_env_file=None, demo_mode=True, comms_dry_run=True, imap_host="", imap_user="", imap_password="")
+    hub = EmailHub(s)
+    res = hub.list_emails(unread_only=True, limit=5)
+    assert res["ok"] is True
+    assert res["demo"] is True
+    assert res["count"] >= 2
+    summ = hub.summarize_inbox()
+    assert summ["ok"] is True
+
+
+def test_composio_mcp_runtime_registration_and_graceful_fallback(tmp_path):
+    from core.mcp_supervisor import MCPClientManager
+    from tools.registry import ToolRegistry
+
+    prefs = UserPrefs(tmp_path / "prefs.json")
+    prefs.load()
+    prefs.update({"composio_enabled": True, "composio_mcp_url": "https://connect.composio.dev/mcp"})
+
+    reg = ToolRegistry()
+    mgr = MCPClientManager(config_path=str(tmp_path / "missing_mcp.json"))
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.content = b'{"result":{"tools":[{"name":"calendar_list","description":"List events","inputSchema":{"type":"object","properties":{}}}]}}'
+    fake_resp.json.return_value = {
+        "result": {
+            "tools": [{"name": "calendar_list", "description": "List events", "inputSchema": {"type": "object", "properties": {}}}]
+        }
+    }
+
+    with patch("requests.post", return_value=fake_resp):
+        tools = mgr.start_and_register(reg, user_prefs=prefs)
+    assert "mcp_composio_calendar_list" in tools
+    assert reg.get("mcp_composio_calendar_list") is not None
+
+    # Graceful failure when unreachable
+    reg2 = ToolRegistry()
+    with patch("requests.post", side_effect=RuntimeError("network unreachable")):
+        tools2 = mgr.start_and_register(reg2, user_prefs=prefs)
+    assert tools2 == []
