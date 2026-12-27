@@ -886,6 +886,15 @@ class Agent:
         tool_errors = 0
         max_tokens = self._llm_max_tokens()
         tools = self.registry.schemas() if tools is None else tools
+        extra: dict[str, Any] = {}
+        route_l = (route or '').lower()
+        model_l = (model or '').lower()
+        base_l = str(getattr(client, 'base_url', '') or '').lower()
+        is_local = any(x in route_l for x in ('ollama', 'offline', 'local'))
+        is_magnitude = ('10100' in base_l) or ('magnitude' in base_l)
+        needs_reasoning_off = is_magnitude or (is_local and any(x in model_l for x in ('qwen3', 'qwen-3', 'deepseek', 'gpt-oss')))
+        if needs_reasoning_off:
+            extra['reasoning_effort'] = 'none'
         for i in range(5):
             t0 = time.perf_counter()
             resp = client.chat.completions.create(
@@ -895,6 +904,7 @@ class Agent:
                 tool_choice='auto',
                 temperature=0.3,
                 max_tokens=max_tokens,
+                **extra,
             )
             if i == 0:
                 llm_ttft_ms = (time.perf_counter() - t0) * 1000
@@ -944,6 +954,15 @@ class Agent:
         llm_ttft_ms = 0.0
         tool_errors = 0
         max_tokens = self._llm_max_tokens()
+        extra: dict[str, Any] = {}
+        route_l = (route or '').lower()
+        model_l = (model or '').lower()
+        base_l = str(getattr(client, 'base_url', '') or '').lower()
+        is_local = any(x in route_l for x in ('ollama', 'offline', 'local'))
+        is_magnitude = ('10100' in base_l) or ('magnitude' in base_l)
+        needs_reasoning_off = is_magnitude or (is_local and any(x in model_l for x in ('qwen3', 'qwen-3', 'deepseek', 'gpt-oss')))
+        if needs_reasoning_off:
+            extra['reasoning_effort'] = 'none'
         for i in range(5):
             t0 = time.perf_counter()
             content_parts: list[str] = []
@@ -961,6 +980,7 @@ class Agent:
                     temperature=0.3,
                     max_tokens=max_tokens,
                     stream=True,
+                    **extra,
                 )
                 for chunk in stream:
                     if not getattr(chunk, 'choices', None):
