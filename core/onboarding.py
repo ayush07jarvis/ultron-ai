@@ -92,14 +92,20 @@ def _require_permission(module: str, prefs: Optional[UserPrefs] = None) -> Optio
 # --- a) Local AI (Ollama) ---------------------------------------------------
 
 def probe_ollama(base_url: str = DEFAULT_OLLAMA_URL, timeout: float = 2.0) -> dict[str, Any]:
-    url = base_url.rstrip("/") + "/api/tags"
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            if resp.status == 200:
-                return {"ok": True, "running": True, "url": base_url}
-            return {"ok": False, "running": False, "status": resp.status}
-    except Exception:
-        return {"ok": False, "running": False}
+    base = base_url.rstrip("/")
+    urls = [base + "/api/tags", base + "/v1/models", base + "/models"]
+    last_status = None
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return {"ok": True, "running": True, "url": base_url}
+                last_status = resp.status
+        except Exception:
+            continue
+    if last_status is not None:
+        return {"ok": False, "running": False, "status": last_status}
+    return {"ok": False, "running": False}
 
 
 def setup_local_ai(
