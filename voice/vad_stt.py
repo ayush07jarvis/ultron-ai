@@ -31,6 +31,9 @@ class SpeechListener:
         # Energy-VAD tuning (fallback when webrtcvad unavailable). Lower = more sensitive.
         self.energy_threshold = 0.006
         self._noise_floor = 0.002
+        self.last_listen_wait_ms = 0.0
+        self.last_capture_ms = 0.0
+        self.last_transcribe_ms = 0.0
 
     def _resolve_input_device(self):
         dev = (getattr(self, 'mic_device', '') or '').strip()
@@ -90,9 +93,13 @@ class SpeechListener:
         started = False
         last_voice = time.time()
         start = time.time()
+        speech_started_at = None
         noise_samples: list[float] = []
         dynamic_threshold = float(self.energy_threshold)
         voiced_run = 0
+        self.last_listen_wait_ms = 0.0
+        self.last_capture_ms = 0.0
+        self.last_transcribe_ms = 0.0
 
         def callback(indata, frames, time_info, status):
             if status:
@@ -132,6 +139,8 @@ class SpeechListener:
                     if is_speech:
                         voiced_run += 1
                         if not started:
+                            speech_started_at = now
+                            self.last_listen_wait_ms = max(0.0, (now - start) * 1000)
                             # include a little pre-roll for softer starts
                             voiced.extend(pre_roll[-8:])
                             pre_roll.clear()
@@ -149,12 +158,19 @@ class SpeechListener:
                         if len(pre_roll) > 10:
                             pre_roll.pop(0)
                 if not started:
+                    self.last_listen_wait_ms = max(0.0, (time.time() - start) * 1000)
                     return TranscriptResult('', timed_out=True)
+                capture_end = time.time()
+                if speech_started_at is not None:
+                    self.last_capture_ms = max(0.0, (capture_end - speech_started_at) * 1000)
                 audio_bytes = b''.join(voiced)
                 audio = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
                 if len(audio) < self.sample_rate * min_speech_seconds:
                     return TranscriptResult('', timed_out=True, audio=audio)
-                return TranscriptResult(self._transcribe(audio), timed_out=False, audio=audio)
+                t_stt = time.perf_counter()
+                text = self._transcribe(audio)
+                self.last_transcribe_ms = max(0.0, (time.perf_counter() - t_stt) * 1000)
+                return TranscriptResult(text, timed_out=False, audio=audio)
         except Exception as e:
             logger.warning('Microphone listen failed: %s', e)
             return TranscriptResult('', timed_out=True)

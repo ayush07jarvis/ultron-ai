@@ -58,6 +58,28 @@ class TTSEngine:
     def _reset_stop(self) -> None:
         self._stop_event.clear()
 
+    async def prewarm(self, phrases: list[str] | None = None) -> None:
+        """Pre-synthesize common phrases into memory cache to reduce first-response latency."""
+        phrases = phrases or [
+            "Yes?",
+            "Online.",
+            "Shutting down.",
+            "Done.",
+            "Mic off.",
+            "Mic on.",
+            "I did not catch that.",
+        ]
+        for phrase in phrases:
+            if self._stop_event.is_set():
+                break
+            text = (phrase or '').strip()
+            if not text:
+                continue
+            try:
+                await self._synthesize_mp3(text)
+            except Exception:
+                logger.debug('TTS prewarm skipped for phrase: %r', text[:40])
+
     def _edge_rate_str(self) -> str:
         r = int(max(-30, min(30, getattr(self, 'speech_rate', 0) or 0)))
         sign = '+' if r >= 0 else ''

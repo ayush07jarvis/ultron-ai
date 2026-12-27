@@ -413,13 +413,14 @@ class VoiceLoop:
     async def listen_and_handle_once(self, timeout: float = 8.0) -> bool:
         await self._set_state(AssistantState.LISTENING, 'listen')
         t0 = time.perf_counter()
-        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.22, 0.18)
-        stt_ms = (time.perf_counter() - t0) * 1000
+        result = await asyncio.to_thread(self.listener.listen_for_speech, timeout, 0.32, 0.2)
+        total_ms = (time.perf_counter() - t0) * 1000
         if not result.text:
             return True
         logger.info('Heard: %s', result.text)
         try:
-            self.agent.last_stt_ms = stt_ms
+            transcribe_ms = float(getattr(self.listener, 'last_transcribe_ms', 0.0) or 0.0)
+            self.agent.last_stt_ms = transcribe_ms if transcribe_ms > 0 else total_ms
         except Exception:
             pass
         return await self.handle_command_text(result.text, audio=getattr(result, 'audio', None))
@@ -432,6 +433,10 @@ class VoiceLoop:
         self.start_ptt_hotkey()
         # Pre-warm Whisper model in background so first command has zero model-load lag
         threading.Thread(target=self.listener._ensure_whisper, daemon=True, name='ultron-stt-warm').start()
+        try:
+            asyncio.create_task(self.tts.prewarm())
+        except Exception:
+            pass
         print(f"{self.settings.assistant_name} voice mode ready. Wake word: '{self.settings.wake_word}' (transcript-based) or PTT {self.settings.ptt_hotkey}. Say 'standby' to sleep.")
         await self._publish_voiceprint_status(None)
         await self._set_state(AssistantState.IDLE, 'startup')
@@ -459,7 +464,7 @@ class VoiceLoop:
 
                     # wake-word via short listen cycles (best-effort transcript mode)
                     if self.settings.wake_word_enabled:
-                        result = await asyncio.to_thread(self.listener.listen_for_speech, 2.2, 0.22, 0.15)
+                        result = await asyncio.to_thread(self.listener.listen_for_speech, 2.2, 0.35, 0.15)
                         if result.text:
                             logger.info('Idle heard: %s', result.text)
                             if self.wake.heard_wake_word(result.text):

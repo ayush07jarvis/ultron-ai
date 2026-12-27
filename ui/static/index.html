@@ -467,6 +467,7 @@
     const type = msg.type; const p = msg.payload || {};
     if(type==='state_changed'){ applyState(p.to || 'IDLE'); if(p.reason) log(`state -> ${p.to} (${p.reason})`); }
     else if(type==='transcript'){ if(p.final) log(`you: ${p.text}`); }
+    else if(type==='assistant_partial'){ setCaption(p.text); }
     else if(type==='assistant_text'){ log(`ultron: ${p.text}`); setCaption(p.text); }
     else if(type==='tool_started'){ log(`tool: ${p.name} (started)`); }
     else if(type==='tool_finished'){ log(`tool: ${p.name} (${p.status})`); addArtifact(p); }

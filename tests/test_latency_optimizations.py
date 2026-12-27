@@ -111,3 +111,30 @@ def test_streaming_sentences_and_tool_signature_roundtrip(tmp_path):
         assert assistant_msgs and assistant_msgs[0]['tool_calls'][0]['extra_content']['google']['thought_signature'] == 'sig-abc'
     finally:
         memory.close()
+
+
+def test_cloud_transient_retry_then_success(tmp_path):
+    agent, memory = _make_agent(tmp_path)
+
+    class Completions:
+        def __init__(self):
+            self.calls = 0
+
+        def create(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError('429 rate limit')
+            msg = types.SimpleNamespace(content='Recovered.', tool_calls=None)
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason='stop')])
+
+    client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+    agent._ensure_client = lambda: client
+    agent._ensure_ollama_client = lambda: (_ for _ in ()).throw(RuntimeError('ollama should not be used'))
+
+    try:
+        resp = asyncio.run(agent.handle_text('hello there'))
+        assert resp.route == 'cloud'
+        assert resp.text == 'Recovered.'
+        assert client.chat.completions.calls == 2
+    finally:
+        memory.close()

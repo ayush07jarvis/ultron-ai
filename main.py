@@ -172,9 +172,12 @@ def build_runtime():
     register_watchdog_tools(registry, bus, focus_shield=focus_shield)
     register_rag_tools(registry, settings)
     try:
-        mcp = MCPClientManager('mcp_servers.json', bus=bus)
-        mcp.start_and_register(registry, user_prefs=getattr(settings, '_user_prefs', None))
-        agent.mcp_manager = mcp
+        if getattr(settings, 'enable_mcp', False):
+            mcp = MCPClientManager('mcp_servers.json', bus=bus)
+            mcp.start_and_register(registry, user_prefs=getattr(settings, '_user_prefs', None))
+            agent.mcp_manager = mcp
+        else:
+            logging.getLogger(__name__).info('MCP disabled by settings; skipping MCP supervisor startup')
     except Exception as e:
         logging.getLogger(__name__).warning('MCP init failed (isolated): %s', e)
 

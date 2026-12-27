@@ -462,7 +462,9 @@ async def api_text(req: Request):
 
     async def run():
         try:
-            await runtime.agent.handle_text(text)
+            async def on_sentence(sentence: str):
+                await runtime.bus.publish('assistant_partial', {'text': sentence, 'source': 'text_api'})
+            await runtime.agent.handle_text(text, on_sentence=on_sentence)
         except Exception as e:
             await runtime.bus.publish('error', {'message': str(e)})
     asyncio.create_task(run())

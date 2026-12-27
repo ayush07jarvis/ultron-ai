@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -342,6 +343,18 @@ class Agent:
             return
         self._last_recovery_check = now
         await self.connectivity.check()
+
+    @staticmethod
+    def _is_transient_cloud_error(err: Exception) -> bool:
+        name = (type(err).__name__ or '').lower()
+        msg = str(err or '').lower()
+        text = f"{name} {msg}"
+        transient_markers = (
+            '429', 'rate limit', 'rate_limit', 'resource_exhausted', 'quota',
+            'timeout', 'timed out', 'temporar', 'connection', 'unavailable',
+            '502', '503', '504', '500', 'overloaded', 'bad gateway', 'gateway timeout',
+        )
+        return any(m in text for m in transient_markers)
 
     async def _execute_tool(self, name: str, args: dict[str, Any]) -> Any:
         tool = self.registry.get(name)
@@ -1123,24 +1136,32 @@ class Agent:
         client = None if self.connectivity.is_offline() else self._ensure_client()
 
         if client is not None:
-            try:
-                final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(
-                    client, self.settings.llm_model, 'cloud')
-                route = 'cloud'
-                await self.connectivity.mark_online('cloud_ok')
-                self.memory.log_turn('user', text)
-                self.memory.log_turn('assistant', final)
-                await self.bus.publish('assistant_text', {'text': final, 'fast_lane': False, 'route': route})
-                await self.state.set_state(AssistantState.IDLE, reason='llm_done')
-                total_ms = (time.perf_counter() - started) * 1000
-                self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
-                                       total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
-                                       meta={'tool_count': len(tool_calls_made), 'tool_schemas': len(selected_tools)})
-                return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
-            except Exception as e:
-                cloud_err = e
-                logger.warning('Cloud LLM failed, attempting offline failover: %s', e)
-                await self.connectivity.mark_offline('cloud_error')
+            for attempt in range(2):
+                try:
+                    final, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, ok = await _run_round(
+                        client, self.settings.llm_model, 'cloud')
+                    route = 'cloud'
+                    await self.connectivity.mark_online('cloud_ok')
+                    self.memory.log_turn('user', text)
+                    self.memory.log_turn('assistant', final)
+                    await self.bus.publish('assistant_text', {'text': final, 'fast_lane': False, 'route': route})
+                    await self.state.set_state(AssistantState.IDLE, reason='llm_done')
+                    total_ms = (time.perf_counter() - started) * 1000
+                    self._record_telemetry(user_text=text, route=route, llm_ttft_ms=llm_ttft_ms, tool_exec_ms=tool_exec_ms,
+                                           total_ms=total_ms, tool_ok=(tool_errors == 0 and ok), tool_errors=tool_errors,
+                                           meta={'tool_count': len(tool_calls_made), 'tool_schemas': len(selected_tools),
+                                                 'cloud_attempt': attempt + 1})
+                    return AgentResponse(text=final, tool_calls=tool_calls_made, fast_lane=False, route=route)
+                except Exception as e:
+                    cloud_err = e
+                    transient = self._is_transient_cloud_error(e)
+                    if transient and attempt == 0:
+                        logger.warning('Cloud LLM transient error (retrying once): %s', e)
+                        await asyncio.sleep(0.6)
+                        continue
+                    logger.warning('Cloud LLM failed, attempting offline failover: %s', e)
+                    await self.connectivity.mark_offline('cloud_error')
+                    break
 
         # Offline/local failover (only when cloud was attempted/failed or we are in offline mode)
         should_try_ollama = self.connectivity.is_offline() or cloud_err is not None
