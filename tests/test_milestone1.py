@@ -1,7 +1,7 @@
 ﻿import asyncio
 from pathlib import Path
 
-from config import Settings, load_settings
+from config import Settings
 from core.agent import Agent
 from core.event_bus import EventBus
 from core.state import AssistantState, StateMachine

@@ -18,7 +18,7 @@ from config import load_settings, Settings
 from core.agent import Agent
 from core.event_bus import EventBus
 from core.safety import SafetyGate
-from core.state import StateMachine, AssistantState
+from core.state import StateMachine
 from memory.store import MemoryStore
 from tools.registry import ToolRegistry
 from tools.system_tools import register_system_tools

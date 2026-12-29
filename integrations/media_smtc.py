@@ -11,7 +11,7 @@ import logging
 import os
 import urllib.parse
 import webbrowser
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 

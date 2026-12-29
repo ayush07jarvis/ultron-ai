@@ -4,8 +4,7 @@ import asyncio
 import logging
 import threading
 import time
-import uuid
-from typing import Any, Callable
+from typing import Any
 
 from core.event_bus import EventBus
 
@@ -146,7 +145,6 @@ class CallEscalationManager:
     def _summary(self, *, action: str, tier: int, preview: dict[str, Any], reason: str = "") -> str:
         # concise, no secrets
         parts = [f"Tier {tier} action {action}."]
-        tool = preview.get("tool") or action
         args = preview.get("args") or {}
         if isinstance(args, dict):
             # include safe concise fields

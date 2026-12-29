@@ -2,7 +2,6 @@
 
 from typing import Any
 
-from core.state import AssistantState
 from memory.episodic import EpisodicMemory
 from memory.timeline import PrivacyController, TimelineStore
 from tools.registry import Tool, ToolRegistry

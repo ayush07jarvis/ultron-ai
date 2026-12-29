@@ -4,7 +4,7 @@ from pathlib import Path
 from config import Settings
 from core.agent import Agent
 from core.event_bus import EventBus
-from core.state import AssistantState, StateMachine
+from core.state import StateMachine
 from memory.store import MemoryStore
 from tools.registry import ToolRegistry
 from tools.system_tools import register_system_tools
@@ -79,7 +79,6 @@ def test_voice_loop_import_and_construct(tmp_path, monkeypatch):
 
 
 def test_audio_device_check_degrades_cleanly(tmp_path):
-    s = make_settings(tmp_path)
     from voice.vad_stt import SpeechListener
     listener = SpeechListener(stt_model='small.en', mic_device='__nonexistent_device__')
     # should not crash

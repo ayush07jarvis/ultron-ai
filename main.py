@@ -542,6 +542,9 @@ def run_doctor_mode() -> int:
 
 def run_enroll_voice() -> int:
     """Record 4 short phrases and save averaged voiceprint embedding."""
+    if sys.stdin is None:
+        print("Voice enrollment needs an interactive console. Run: ULTRON_console.exe --enroll-voice")
+        return 1
     settings = load_settings()
     try:
         import numpy as np

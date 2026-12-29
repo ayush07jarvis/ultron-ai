@@ -196,6 +196,27 @@ class VoiceLoop:
         except Exception:
             await self.state.reset(reason=reason)
 
+    async def _barge_in_detected(self) -> bool:
+        """Return True when the user (owner voice in strict mode) starts speaking over TTS."""
+        if not bool(getattr(self.settings, 'barge_in_enabled', False)):
+            return False
+        if not (self.tts.speaking and getattr(self.tts, '_playing', False)):
+            return False
+        strict = self.voiceprint.effective_mode() == 'strict'
+        if strict:
+            barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
+        else:
+            barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
+            sample = None
+        if not barged:
+            return False
+        if strict:
+            vp = self._verify_voice(sample)
+            await self._publish_voiceprint_status(vp)
+            if not vp.matched:
+                return False
+        return True
+
     async def _speak_with_barge_in(self, text: str) -> bool:
         """Speak text; if user starts speaking, barge in and return False."""
         done = threading.Event()
@@ -208,26 +229,13 @@ class VoiceLoop:
                 done.set()
 
         speak_task = asyncio.create_task(do_speak())
-        barge_enabled = bool(getattr(self.settings, 'barge_in_enabled', False))
         # monitor for barge-in only when explicitly enabled (prevents speaker echo from cutting off TTS)
         while not done.is_set():
-            if barge_enabled and self.tts.speaking and getattr(self.tts, '_playing', False):
-                if self.voiceprint.effective_mode() == 'strict':
-                    barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
-                else:
-                    barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
-                    sample = None
-                if barged:
-                    if self.voiceprint.effective_mode() == 'strict':
-                        vp = self._verify_voice(sample)
-                        await self._publish_voiceprint_status(vp)
-                        if not vp.matched:
-                            # ignore non-owner barge-in
-                            continue
-                    interrupted['value'] = True
-                    self.tts.stop()
-                    done.set()
-                    break
+            if await self._barge_in_detected():
+                interrupted['value'] = True
+                self.tts.stop()
+                done.set()
+                break
             await asyncio.sleep(0.05)
         try:
             await speak_task
@@ -239,25 +247,13 @@ class VoiceLoop:
         """Speak sentences streamed from the agent; supports barge-in while audio plays."""
         interrupted = {'value': False}
         speak_task = asyncio.create_task(self.tts.speak_sentence_stream(sentence_q))
-        barge_enabled = bool(getattr(self.settings, 'barge_in_enabled', False))
         try:
             while not speak_task.done():
-                if barge_enabled and self.tts.speaking and getattr(self.tts, '_playing', False):
-                    if self.voiceprint.effective_mode() == 'strict':
-                        barged, sample = await asyncio.to_thread(self.listener.wait_for_voice_sample, 0.25, 0.8)
-                    else:
-                        barged = await asyncio.to_thread(self.listener.wait_for_voice, 0.25)
-                        sample = None
-                    if barged:
-                        if self.voiceprint.effective_mode() == 'strict':
-                            vp = self._verify_voice(sample)
-                            await self._publish_voiceprint_status(vp)
-                            if not vp.matched:
-                                continue
-                        interrupted['value'] = True
-                        self.tts.stop()
-                        speak_task.cancel()
-                        break
+                if await self._barge_in_detected():
+                    interrupted['value'] = True
+                    self.tts.stop()
+                    speak_task.cancel()
+                    break
                 await asyncio.sleep(0.05)
         except asyncio.CancelledError:
             if self._stop.is_set():

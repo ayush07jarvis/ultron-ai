@@ -1,15 +1,62 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
-from typing import Callable
+import urllib.request
+from typing import Any
 
 import requests
 
 from core.event_bus import EventBus
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_models(data: dict[str, Any], source: str) -> list[str]:
+    entries = data.get('models') if source == 'ollama' else data.get('data')
+    models: list[str] = []
+    for item in entries or []:
+        if isinstance(item, str):
+            name = item
+        elif isinstance(item, dict):
+            name = item.get('name') or item.get('model') or item.get('id')
+        else:
+            name = None
+        if name:
+            models.append(str(name))
+    return models
+
+
+def probe_local_llm(base_url: str, timeout: float = 2.0) -> dict[str, Any]:
+    """Probe an Ollama or OpenAI-compatible local LLM endpoint and list models."""
+    base = (base_url or '').rstrip('/')
+    result: dict[str, Any] = {'ok': False, 'running': False, 'url': base_url, 'source': '', 'models': [], 'status': None}
+    if not base:
+        return result
+    attempts = (
+        (base + '/api/tags', 'ollama'),
+        (base + '/v1/models', 'openai-compatible'),
+        (base + '/models', 'openai-compatible'),
+    )
+    for url, source in attempts:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as resp:
+                status = int(getattr(resp, 'status', 200) or 200)
+                if status != 200:
+                    result['status'] = status
+                    continue
+                raw = resp.read()
+                data = json.loads(raw.decode('utf-8')) if raw else {}
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            data = {}
+        updated = dict(result)
+        updated.update({'ok': True, 'running': True, 'source': source, 'models': _extract_models(data, source), 'status': 200})
+        return updated
+    return result
 
 
 class ConnectivityMonitor:

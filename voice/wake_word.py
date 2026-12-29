@@ -1,10 +1,46 @@
 ﻿from __future__ import annotations
 
+import difflib
 import logging
-import threading
-import time
+import re
 
 logger = logging.getLogger(__name__)
+
+# Common STT mishearings for "ultron".
+_WAKE_ALIASES = (
+    'altron', 'oltron', 'ultran', 'ultrone', 'eltron', 'ultrawn', 'ultra on',
+    'old tron', 'all tron', 'ul drone', 'l drone', 'el drone', 'ill drone', "i'll drone",
+    'aldron', 'oldron', 'voltron', 'ultrons',
+)
+_FUZZY_WAKE_TOKENS = {'drone', 'drawn', 'drown', 'tron', 'dron', 'ultraman'}
+
+
+def _normalize_transcript(text: str) -> str:
+    tn = re.sub(r"[^a-z0-9\s']", ' ', (text or '').lower())
+    return re.sub(r"\s+", ' ', tn).strip()
+
+
+def _find_wake_match(tn: str, wake_word: str) -> tuple[int, str]:
+    """Return the start index and matched token for a wake word/phrase."""
+    idx = tn.find(wake_word)
+    found = wake_word
+    if idx == -1 and wake_word == 'ultron':
+        for alias in _WAKE_ALIASES:
+            idx = tn.find(alias)
+            if idx != -1:
+                found = alias
+                break
+        if idx == -1:
+            words = tn.split()
+            for w in words:
+                fuzzy_hit = w in _FUZZY_WAKE_TOKENS or (
+                    len(words) <= 4 and (w.endswith('tron') or w.endswith('dron') or w.endswith('drawn'))
+                )
+                if fuzzy_hit and len(words) <= 6:
+                    found = w
+                    idx = tn.find(w)
+                    break
+    return idx, found
 
 
 class WakeWordDetector:
@@ -39,69 +75,31 @@ class WakeWordDetector:
     def heard_wake_word(self, transcript: str) -> bool:
         if not transcript:
             return False
-        t = transcript.lower().strip()
-        # normalize punctuation
-        import re as _re
-        tn = _re.sub(r"[^a-z0-9\s']", ' ', t)
-        tn = _re.sub(r"\s+", ' ', tn).strip()
+        tn = _normalize_transcript(transcript)
         if self.wake_word in tn:
             return True
-        # common STT mishearings for "ultron"
         if self.wake_word == 'ultron':
-            for alias in (
-                'altron', 'oltron', 'ultran', 'ultrone', 'eltron', 'ultrawn', 'ultra on',
-                'old tron', 'all tron', 'ul drone', 'l drone', 'el drone', 'ill drone', "i'll drone",
-                'aldron', 'oldron', 'voltron', 'ultrons'
-            ):
-                if alias in tn:
-                    return True
-            # token-level fuzzy: "drone/drawn" often appears when user said ultron
+            if any(alias in tn for alias in _WAKE_ALIASES):
+                return True
             words = tn.split()
             wordset = set(words)
-            if 'ultron' in wordset:
+            # token-level fuzzy: "drone/drawn" often appears when user said ultron
+            if any(w in wordset for w in _FUZZY_WAKE_TOKENS) and len(words) <= 5:
                 return True
-            if any(w in wordset for w in ('drone', 'drawn', 'drown', 'tron', 'dron', 'ultraman')):
-                # accept only short utterances to reduce false positives
-                if len(words) <= 5:
-                    return True
             # "hey electron" / "hey ultron" mishears where a *tron/*dron word appears
-            if len(words) <= 4 and any(w.endswith('tron') or w.endswith('dron') or w.endswith('drawn') for w in words):
+            if len(words) <= 4 and any(w.endswith(('tron', 'dron', 'drawn')) for w in words):
                 return True
         # Fuzzy similarity fallback for any wake word
-        import difflib as _dl
         for w in tn.split():
-            if len(w) >= 4 and _dl.SequenceMatcher(None, self.wake_word, w).ratio() >= 0.76:
+            if len(w) >= 4 and difflib.SequenceMatcher(None, self.wake_word, w).ratio() >= 0.76:
                 return True
         return False
 
     def extract_command_after_wake(self, transcript: str) -> str:
         t = (transcript or '').strip()
-        low = t.lower()
-        import re as _re
-        tn = _re.sub(r"[^a-z0-9\s']", ' ', low)
-        tn = _re.sub(r"\s+", ' ', tn).strip()
-        idx = tn.find(self.wake_word)
-        found = self.wake_word
-        if idx == -1 and self.wake_word == 'ultron':
-            for alias in (
-                'altron', 'oltron', 'ultran', 'ultrone', 'eltron', 'ultrawn', 'ultra on',
-                'old tron', 'all tron', 'ul drone', 'l drone', 'el drone', 'ill drone', "i'll drone",
-                'aldron', 'oldron', 'voltron', 'ultrons'
-            ):
-                idx = tn.find(alias)
-                if idx != -1:
-                    found = alias
-                    break
-            if idx == -1:
-                # token fallback: common Ultrons mishearings
-                words = tn.split()
-                for i, w in enumerate(words):
-                    if (w in {'drone', 'drawn', 'drown', 'tron', 'dron', 'ultraman'} or (len(words) <= 4 and (w.endswith('tron') or w.endswith('dron') or w.endswith('drawn')))) and len(words) <= 6:
-                        found = w
-                        idx = tn.find(w)
-                        break
+        tn = _normalize_transcript(transcript)
+        idx, found = _find_wake_match(tn, self.wake_word)
         if idx == -1:
             return t
         # Use normalized position to cut; best-effort
-        cmd = tn[idx + len(found):].strip(' ,:.-')
-        return cmd
+        return tn[idx + len(found):].strip(' ,:.-')

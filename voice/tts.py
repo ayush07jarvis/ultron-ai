@@ -1,16 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
-import math
 import re
 import subprocess
-import tempfile
 import threading
 import time
-from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 
@@ -238,6 +233,26 @@ class TTSEngine:
             logger.warning('Local TTS fallback failed: %s', e)
             return False
 
+    async def _play_sentence_mp3(self, mp3: bytes, sentence: str, started: float) -> None:
+        """Play synthesized MP3 audio, falling back to local TTS when needed."""
+        played = False
+        if mp3 and not self._stop_event.is_set():
+            try:
+                samples, sr = self._decode_mp3(mp3)
+                samples = self._apply_ultron_fx(samples, sr)
+                if self.last_first_audio_ms == 0.0:
+                    self.last_first_audio_ms = (time.perf_counter() - started) * 1000
+                await asyncio.to_thread(self._play_samples, samples, sr, self.voice_volume)
+                played = True
+                self.last_tts_route = 'edge'
+            except Exception as e:
+                logger.warning('TTS playback failed: %s', e)
+        if not played and not self._stop_event.is_set():
+            self.last_tts_route = 'local_fallback'
+            if self.last_first_audio_ms == 0.0:
+                self.last_first_audio_ms = (time.perf_counter() - started) * 1000
+            await asyncio.to_thread(self._speak_local_fallback, sentence)
+
     async def speak_text(self, text: str) -> bool:
         self._reset_stop()
         self.last_first_audio_ms = 0.0
@@ -263,24 +278,7 @@ class TTSEngine:
                     next_task = asyncio.create_task(self._synthesize_mp3(sentences[i + 1]))
                 else:
                     next_task = None
-                played = False
-                if mp3 and not self._stop_event.is_set():
-                    try:
-                        samples, sr = self._decode_mp3(mp3)
-                        samples = self._apply_ultron_fx(samples, sr)
-                        if self.last_first_audio_ms == 0.0:
-                            self.last_first_audio_ms = (time.perf_counter() - started) * 1000
-                        await asyncio.to_thread(self._play_samples, samples, sr, self.voice_volume)
-                        played = True
-                        self.last_tts_route = 'edge'
-                    except Exception as e:
-                        logger.warning('TTS playback failed: %s', e)
-                if not played and not self._stop_event.is_set():
-                    # Offline fallback for this sentence
-                    self.last_tts_route = 'local_fallback'
-                    if self.last_first_audio_ms == 0.0:
-                        self.last_first_audio_ms = (time.perf_counter() - started) * 1000
-                    await asyncio.to_thread(self._speak_local_fallback, sentence)
+                await self._play_sentence_mp3(mp3, sentence, started)
                 if next_task is None:
                     break
             return not self._stop_event.is_set()
@@ -326,25 +324,7 @@ class TTSEngine:
                 except Exception as e:
                     logger.warning('TTS synthesis failed: %s', e)
                     mp3 = b''
-                if self._stop_event.is_set():
-                    break
-                played = False
-                if mp3:
-                    try:
-                        samples, sr = self._decode_mp3(mp3)
-                        samples = self._apply_ultron_fx(samples, sr)
-                        if self.last_first_audio_ms == 0.0:
-                            self.last_first_audio_ms = (time.perf_counter() - started) * 1000
-                        await asyncio.to_thread(self._play_samples, samples, sr, self.voice_volume)
-                        played = True
-                        self.last_tts_route = 'edge'
-                    except Exception as e:
-                        logger.warning('TTS playback failed: %s', e)
-                if not played and not self._stop_event.is_set():
-                    self.last_tts_route = 'local_fallback'
-                    if self.last_first_audio_ms == 0.0:
-                        self.last_first_audio_ms = (time.perf_counter() - started) * 1000
-                    await asyncio.to_thread(self._speak_local_fallback, sentence)
+                await self._play_sentence_mp3(mp3, sentence, started)
             return not self._stop_event.is_set()
         finally:
             if not prod_task.done():

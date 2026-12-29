@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from core import secrets
+from core.offline import probe_local_llm
 from core.user_prefs import ONBOARDING_MODULES, UserPrefs
 
 logger = logging.getLogger(__name__)
@@ -92,20 +93,8 @@ def _require_permission(module: str, prefs: Optional[UserPrefs] = None) -> Optio
 # --- a) Local AI (Ollama) ---------------------------------------------------
 
 def probe_ollama(base_url: str = DEFAULT_OLLAMA_URL, timeout: float = 2.0) -> dict[str, Any]:
-    base = base_url.rstrip("/")
-    urls = [base + "/api/tags", base + "/v1/models", base + "/models"]
-    last_status = None
-    for url in urls:
-        try:
-            with urllib.request.urlopen(url, timeout=timeout) as resp:
-                if resp.status == 200:
-                    return {"ok": True, "running": True, "url": base_url}
-                last_status = resp.status
-        except Exception:
-            continue
-    if last_status is not None:
-        return {"ok": False, "running": False, "status": last_status}
-    return {"ok": False, "running": False}
+    # Kept as a stable public name; implementation also supports OpenAI-compatible local servers.
+    return probe_local_llm(base_url, timeout=timeout)
 
 
 def setup_local_ai(

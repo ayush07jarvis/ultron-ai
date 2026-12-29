@@ -190,7 +190,6 @@ class SpeechListener:
         q: queue.Queue[bytes] = queue.Queue()
         start = time.time()
         voiced: list[bytes] = []
-        triggered = False
         last_voice = start
         def callback(indata, frames, time_info, status):
             q.put(bytes(indata))
@@ -222,7 +221,6 @@ class SpeechListener:
                     else:
                         consec = 0
                     if consec >= 4:
-                        triggered = True
                         voiced.append(frame)
                         last_voice = time.time()
                         # capture a short sample for speaker verification

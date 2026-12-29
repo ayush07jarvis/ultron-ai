@@ -1,8 +1,6 @@
 ﻿from __future__ import annotations
 
-import email as pyemail
 from email.message import EmailMessage
-from types import SimpleNamespace
 
 from config import load_settings
 from memory.contacts import ContactStore

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import socket
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient

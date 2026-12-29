@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 from contextlib import redirect_stdout
 from pathlib import Path
 

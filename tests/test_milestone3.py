@@ -1,5 +1,4 @@
 ﻿import asyncio
-import time
 from pathlib import Path
 
 from config import Settings
@@ -75,7 +74,7 @@ def test_workspace_sandbox_blocks_escape(tmp_path):
     reg = ToolRegistry()
     ws = register_workspace_tools(reg, s)
     # create file inside
-    res = ws.write_note('hello.txt', 'hi', overwrite=False)
+    ws.write_note('hello.txt', 'hi', overwrite=False)
     assert (s.workspace_dir / 'hello.txt').exists()
     # escape attempt
     try:
@@ -151,7 +150,7 @@ def test_agent_tool_confirmation_blocks_tier2(tmp_path):
         reg = ToolRegistry()
         register_system_tools(reg)
         register_memory_tools(reg, mem)
-        ws = register_workspace_tools(reg, s)
+        register_workspace_tools(reg, s)
         safety = SafetyGate(bus)
 
         # deny

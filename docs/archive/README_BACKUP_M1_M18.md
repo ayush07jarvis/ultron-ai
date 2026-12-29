@@ -362,7 +362,7 @@ main.py
 config.py
 .env.example
 README.md
-README_BACKUP_M1_M18.md
+docs/archive/README_BACKUP_M1_M18.md
 mcp_servers.json
 protocols.json
 

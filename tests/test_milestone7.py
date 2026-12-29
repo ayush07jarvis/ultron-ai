@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from voice.voiceprint import VoiceprintEngine, cosine_similarity, average_embeddings, mfcc_fallback_embedding
+from voice.voiceprint import VoiceprintEngine, cosine_similarity
 
 
 def _tone(freq=220.0, sr=16000, dur=1.2, noise=0.01, seed=0):

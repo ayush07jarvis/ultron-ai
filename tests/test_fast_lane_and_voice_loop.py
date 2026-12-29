@@ -5,7 +5,6 @@ import asyncio
 import time
 from unittest.mock import MagicMock
 
-import pytest
 
 from config import load_settings
 from core.agent import Agent

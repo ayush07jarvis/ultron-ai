@@ -389,15 +389,14 @@ class Agent:
 
     # ---------------- fast lane ----------------
     def fast_lane(self, text: str) -> AgentResponse | None:
-        import re as _re
         try:
             from core.intent_normalizer import normalize_command_text
             text = normalize_command_text(text)
         except Exception:
             pass
         raw = (text or '').strip().lower()
-        t = _re.sub(r'[^a-z0-9\s]', ' ', raw).strip()
-        t = _re.sub(r'\s+', ' ', t)
+        t = re.sub(r'[^a-z0-9\s]', ' ', raw).strip()
+        t = re.sub(r'\s+', ' ', t)
         if not t:
             return None
 
@@ -438,7 +437,6 @@ class Agent:
                     pass
             return AgentResponse(text='Daily briefing is not available.', tool_calls=[], fast_lane=True, route='fast_local')
 
-        import re as _re
         if t in {'privacy mode', 'enable privacy mode', 'privacy on'} or ('privacy mode' in t and any(w in t for w in ['on','enable','use','start','turn'])):
             pc = getattr(self, 'privacy_controller', None)
             if pc:
@@ -467,9 +465,7 @@ class Agent:
                     pass
             return AgentResponse(text='Privacy mode disabled. Tracking resumed.', tool_calls=[], fast_lane=True, route='fast_local')
 
-        t_clean = _re.sub(r'[^a-z0-9\s]', ' ', t).strip()
-        t_clean = _re.sub(r'\s+', ' ', t_clean)
-        m = _re.match(r'^(?:show\s+)?focus report(?:\s+for\s+(\d+)\s*(?:hours|hour|hrs|h))?$', t_clean)
+        m = re.match(r'^(?:show\s+)?focus report(?:\s+for\s+(\d+)\s*(?:hours|hour|hrs|h))?$', t)
         if m:
             hours = int(m.group(1) or 8)
             try:
@@ -497,7 +493,7 @@ class Agent:
                 msg = f"It is {res['time']} on {res['day']}, {res['date']}."
             return AgentResponse(text=msg, tool_calls=[{'name':'get_current_time','args':{},'result':res}], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})%?$', t)
+        m = re.match(r'^(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})%?$', t)
         if m:
             level = max(0, min(100, int(m.group(1))))
             try:
@@ -506,7 +502,7 @@ class Agent:
             except Exception:
                 return AgentResponse(text=f'Volume set to {level}% (local control not available).', tool_calls=[], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})%?$', t)
+        m = re.match(r'^(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})%?$', t)
         if m:
             level = max(0, min(100, int(m.group(1))))
             try:
@@ -523,10 +519,10 @@ class Agent:
                 return AgentResponse(text='No timers to cancel.', tool_calls=[], fast_lane=True, route='fast_local')
 
         # Timers (including Whisper variants like "set a time of 20 minutes")
-        m = _re.match(
+        m = re.match(
             r'^(?:set\s+(?:a\s+)?)?(?:timer|time)\s+(?:(?:for|of)\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)(?:\s+(?:for|called|named)\s+(.+))?$',
             t,
-        ) or _re.match(
+        ) or re.match(
             r'^(?:set\s+(?:a\s+)?)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\s+timer(?:\s+(?:for|called|named)\s+(.+))?$',
             t,
         )
@@ -556,7 +552,7 @@ class Agent:
                 pass
 
         # Reminders
-        m = _re.match(r'^(?:remind me to|add reminder(?: to)?)\s+(.+)$', t)
+        m = re.match(r'^(?:remind me to|add reminder(?: to)?)\s+(.+)$', t)
         if m:
             rem_text = m.group(1).strip()
             try:
@@ -605,7 +601,7 @@ class Agent:
 
         runner = getattr(self, 'routine_runner', None)
         if runner is not None:
-            m_r = _re.match(r'^(?:run|start|activate|trigger)\s+(?:the\s+)?(.+?)(?:\s+routine)?$', t)
+            m_r = re.match(r'^(?:run|start|activate|trigger)\s+(?:the\s+)?(.+?)(?:\s+routine)?$', t)
             cand_q = m_r.group(1).strip() if m_r else t
             slug, r_obj = runner.store.resolve(cand_q)
             exact_bare = slug and (
@@ -653,7 +649,7 @@ class Agent:
                 res = self.registry.execute('discord_decline_call')
                 msg = 'Declined Discord call.' if res.get('ok') else (res.get('error') or 'Could not decline call.')
                 return AgentResponse(text=msg, tool_calls=[{'name': 'discord_decline_call', 'args': {}, 'result': res}], fast_lane=True, route='fast_local')
-            m_join = _re.match(r'^join\s+(?:the\s+)?(?:vc\s+)?([a-z0-9 _-]+?)(?:\s+vc)?(?:\s+in\s+(?:my\s+|the\s+)?([a-z0-9 _-]+?)(?:\s+server)?)?(?:\s+on\s+discord)?$', t)
+            m_join = re.match(r'^join\s+(?:the\s+)?(?:vc\s+)?([a-z0-9 _-]+?)(?:\s+vc)?(?:\s+in\s+(?:my\s+|the\s+)?([a-z0-9 _-]+?)(?:\s+server)?)?(?:\s+on\s+discord)?$', t)
             if m_join and self.registry.get('discord_join_vc'):
                 ch = m_join.group(1).strip()
                 srv = m_join.group(2).strip() if m_join.group(2) else None
@@ -720,7 +716,7 @@ class Agent:
             except Exception:
                 pass
 
-        m = _re.match(r'^(?:close|quit|kill)\s+([a-z0-9 ._-]+)$', t)
+        m = re.match(r'^(?:close|quit|kill)\s+([a-z0-9 ._-]+)$', t)
         if m:
             app = m.group(1).strip()
             try:
@@ -730,8 +726,8 @@ class Agent:
                 pass
 
         # Simple safe arithmetic fast-lane (supports symbols in raw and spoken words in t)
-        m_sym = _re.match(r'^(?:what\s+is|what\'s|calculate|compute)\s+(\d+(?:\.\d+)?)\s*([+\-*/x])\s*(\d+(?:\.\d+)?)[?.! ]*$', raw)
-        m_word = _re.match(r'^(?:what\s+is|whats|calculate|compute)\s+(\d+(?:\.\d+)?)\s+(plus|minus|times|multiplied by|divided by|over)\s+(\d+(?:\.\d+)?)$', t)
+        m_sym = re.match(r'^(?:what\s+is|what\'s|calculate|compute)\s+(\d+(?:\.\d+)?)\s*([+\-*/x])\s*(\d+(?:\.\d+)?)[?.! ]*$', raw)
+        m_word = re.match(r'^(?:what\s+is|whats|calculate|compute)\s+(\d+(?:\.\d+)?)\s+(plus|minus|times|multiplied by|divided by|over)\s+(\d+(?:\.\d+)?)$', t)
         m = m_sym or m_word
         if m:
             a, op, b = float(m.group(1)), m.group(2).strip(), float(m.group(3))
@@ -752,12 +748,12 @@ class Agent:
             except Exception:
                 pass
 
-        m = __import__('re').match(r'^(?:open|launch|start)\s+([a-z0-9 ._-]+)$', t)
+        m = re.match(r'^(?:open|launch|start)\s+([a-z0-9 ._-]+)$', t)
         if m:
             target = m.group(1).strip()
             # Route user folders ("my downloads folder", "downloads", "documents", "desktop", "pictures") to open_file_or_folder
-            folder_clean = _re.sub(r'^(?:my|the)\s+', '', target)
-            folder_clean = _re.sub(r'\s+(?:folder|directory)$', '', folder_clean).strip()
+            folder_clean = re.sub(r'^(?:my|the)\s+', '', target)
+            folder_clean = re.sub(r'\s+(?:folder|directory)$', '', folder_clean).strip()
             if folder_clean in {'downloads', 'download', 'desktop', 'documents', 'docs', 'pictures', 'photos', 'videos', 'music'} and self.registry.get('open_file_or_folder'):
                 try:
                     res = self.registry.execute('open_file_or_folder', {'query': target})
@@ -781,13 +777,13 @@ class Agent:
             except Exception:
                 return AgentResponse(text=f'App launch for "{target}" is not available.', tool_calls=[], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^remember\s+([a-z0-9_\- ]+)\s+is\s+(.+)$', t, __import__('re').IGNORECASE)
+        m = re.match(r'^remember\s+([a-z0-9_\- ]+)\s+is\s+(.+)$', t, re.IGNORECASE)
         if m:
             key, value = m.group(1).strip(), m.group(2).strip()
             res = self.registry.execute('remember_fact', {'key': key, 'value': value})
             return AgentResponse(text=f"Remembered {res['key']}.", tool_calls=[{'name':'remember_fact','args':{'key':key,'value':value},'result':res}], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^(?:recall|what do you remember about)\s+(.+)$', t, __import__('re').IGNORECASE)
+        m = re.match(r'^(?:recall|what do you remember about)\s+(.+)$', t, re.IGNORECASE)
         if m:
             query = m.group(1).strip()
             res = self.registry.execute('recall_facts', {'query': query, 'limit': 10})
@@ -798,7 +794,7 @@ class Agent:
                 msg = 'Here is what I remember: ' + '; '.join(parts)
             return AgentResponse(text=msg, tool_calls=[{'name':'recall_facts','args':{'query':query,'limit':10},'result':res}], fast_lane=True, route='fast_local')
 
-        m = __import__('re').match(r'^(?:forget|delete fact)\s+(.+)$', t, __import__('re').IGNORECASE)
+        m = re.match(r'^(?:forget|delete fact)\s+(.+)$', t, re.IGNORECASE)
         if m:
             key = m.group(1).strip()
             res = self.registry.execute('forget_fact', {'key': key})
@@ -878,6 +874,46 @@ class Agent:
         except Exception as e:
             logger.debug('on_sentence callback failed: %s', e)
 
+    @staticmethod
+    def _llm_extra_body(client, model: str, route: str) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        route_l = (route or '').lower()
+        model_l = (model or '').lower()
+        base_l = str(getattr(client, 'base_url', '') or '').lower()
+        is_local = any(x in route_l for x in ('ollama', 'offline', 'local'))
+        is_magnitude = ('10100' in base_l) or ('magnitude' in base_l)
+        needs_reasoning_off = is_magnitude or (
+            is_local and any(x in model_l for x in ('qwen3', 'qwen-3', 'deepseek', 'gpt-oss'))
+        )
+        if needs_reasoning_off:
+            extra['reasoning_effort'] = 'none'
+        return extra
+
+    async def _execute_tool_calls(self, calls: list[dict[str, Any]], messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float, int]:
+        tool_calls_made: list[dict[str, Any]] = []
+        tool_exec_ms = 0.0
+        tool_errors = 0
+        for c in calls:
+            name = c['function']['name']
+            try:
+                args = json.loads(c['function'].get('arguments') or '{}')
+            except Exception:
+                args = {}
+            await self.bus.publish('tool_started', {'name': name, 'args': args})
+            t_tool = time.perf_counter()
+            try:
+                result = await self._execute_tool(name, args)
+            except Exception as e:
+                result = {'error': str(e)}
+            tool_exec_ms += (time.perf_counter() - t_tool) * 1000
+            if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
+                tool_errors += 1
+            self._remember_tool(name)
+            tool_calls_made.append({'name': name, 'args': args, 'result': result})
+            await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
+            messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
+        return tool_calls_made, tool_exec_ms, tool_errors
+
     async def _run_llm_loop(self, *, client, model: str, messages: list[dict[str, Any]], route: str,
                             tools: list[dict[str, Any]] | None = None, on_sentence=None) -> tuple[str, list[dict[str, Any]], float, float, int, bool]:
         tool_calls_made: list[dict[str, Any]] = []
@@ -886,15 +922,7 @@ class Agent:
         tool_errors = 0
         max_tokens = self._llm_max_tokens()
         tools = self.registry.schemas() if tools is None else tools
-        extra: dict[str, Any] = {}
-        route_l = (route or '').lower()
-        model_l = (model or '').lower()
-        base_l = str(getattr(client, 'base_url', '') or '').lower()
-        is_local = any(x in route_l for x in ('ollama', 'offline', 'local'))
-        is_magnitude = ('10100' in base_l) or ('magnitude' in base_l)
-        needs_reasoning_off = is_magnitude or (is_local and any(x in model_l for x in ('qwen3', 'qwen-3', 'deepseek', 'gpt-oss')))
-        if needs_reasoning_off:
-            extra['reasoning_effort'] = 'none'
+        extra = self._llm_extra_body(client, model, route)
         for i in range(5):
             t0 = time.perf_counter()
             resp = client.chat.completions.create(
@@ -910,26 +938,12 @@ class Agent:
                 llm_ttft_ms = (time.perf_counter() - t0) * 1000
             msg = resp.choices[0].message
             if msg.tool_calls:
-                messages.append({'role': 'assistant', 'content': msg.content or '', 'tool_calls': [tc.model_dump() for tc in msg.tool_calls]})
-                for tc in msg.tool_calls:
-                    name = tc.function.name
-                    try:
-                        args = json.loads(tc.function.arguments or '{}')
-                    except Exception:
-                        args = {}
-                    await self.bus.publish('tool_started', {'name': name, 'args': args})
-                    t_tool = time.perf_counter()
-                    try:
-                        result = await self._execute_tool(name, args)
-                    except Exception as e:
-                        result = {'error': str(e)}
-                    tool_exec_ms += (time.perf_counter() - t_tool) * 1000
-                    if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
-                        tool_errors += 1
-                    self._remember_tool(name)
-                    tool_calls_made.append({'name': name, 'args': args, 'result': result})
-                    await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
-                    messages.append({'role': 'tool', 'tool_call_id': tc.id, 'content': json.dumps(result, ensure_ascii=False)})
+                calls = [tc.model_dump() for tc in msg.tool_calls]
+                messages.append({'role': 'assistant', 'content': msg.content or '', 'tool_calls': calls})
+                made, exec_ms, errs = await self._execute_tool_calls(calls, messages)
+                tool_calls_made.extend(made)
+                tool_exec_ms += exec_ms
+                tool_errors += errs
                 continue
             content = (msg.content or '').strip()
             finish_reason = getattr(resp.choices[0], 'finish_reason', None)
@@ -942,7 +956,8 @@ class Agent:
                     continue
                 raise RuntimeError(f'LLM returned empty content (finish_reason={finish_reason})')
             if on_sentence:
-                for part in [p.strip() for p in re.split(r'(?<=[.!?])\s+', content) if p.strip()]:
+                sentences, _tail = self._extract_sentences(content, flush=True)
+                for part in sentences:
                     await self._emit_sentence(on_sentence, part)
             return content, tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, True
         return 'I hit the tool-call limit. Please try a simpler request.', tool_calls_made, llm_ttft_ms, tool_exec_ms, tool_errors, False
@@ -954,15 +969,7 @@ class Agent:
         llm_ttft_ms = 0.0
         tool_errors = 0
         max_tokens = self._llm_max_tokens()
-        extra: dict[str, Any] = {}
-        route_l = (route or '').lower()
-        model_l = (model or '').lower()
-        base_l = str(getattr(client, 'base_url', '') or '').lower()
-        is_local = any(x in route_l for x in ('ollama', 'offline', 'local'))
-        is_magnitude = ('10100' in base_l) or ('magnitude' in base_l)
-        needs_reasoning_off = is_magnitude or (is_local and any(x in model_l for x in ('qwen3', 'qwen-3', 'deepseek', 'gpt-oss')))
-        if needs_reasoning_off:
-            extra['reasoning_effort'] = 'none'
+        extra = self._llm_extra_body(client, model, route)
         for i in range(5):
             t0 = time.perf_counter()
             content_parts: list[str] = []
@@ -1047,39 +1054,18 @@ class Agent:
                     slot = tc_acc[idx]
                     if not slot.get('name'):
                         continue
-                    raw_args = slot.get('arguments') or '{}'
-                    try:
-                        args = json.loads(raw_args)
-                    except Exception:
-                        args = {}
                     call_id = slot.get('id') or f'call_{i}_{idx}'
                     entry = {'id': call_id, 'type': 'function',
-                             'function': {'name': slot['name'], 'arguments': raw_args}}
+                             'function': {'name': slot['name'], 'arguments': slot.get('arguments') or '{}'}}
                     if slot.get('extra_content'):
                         entry['extra_content'] = slot['extra_content']
                     calls.append(entry)
-                    # execute sequentially below after storing normalized args
                 if calls:
                     messages.append({'role': 'assistant', 'content': ''.join(content_parts) or '', 'tool_calls': calls})
-                    for c in calls:
-                        name = c['function']['name']
-                        try:
-                            args = json.loads(c['function']['arguments'] or '{}')
-                        except Exception:
-                            args = {}
-                        await self.bus.publish('tool_started', {'name': name, 'args': args})
-                        t_tool = time.perf_counter()
-                        try:
-                            result = await self._execute_tool(name, args)
-                        except Exception as e:
-                            result = {'error': str(e)}
-                        tool_exec_ms += (time.perf_counter() - t_tool) * 1000
-                        if isinstance(result, dict) and (result.get('error') or result.get('cancelled')):
-                            tool_errors += 1
-                        self._remember_tool(name)
-                        tool_calls_made.append({'name': name, 'args': args, 'result': result})
-                        await self.bus.publish('tool_finished', {'name': name, 'args': args, 'result': result})
-                        messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
+                    made, exec_ms, errs = await self._execute_tool_calls(calls, messages)
+                    tool_calls_made.extend(made)
+                    tool_exec_ms += exec_ms
+                    tool_errors += errs
                     continue
 
             content = ''.join(content_parts).strip()

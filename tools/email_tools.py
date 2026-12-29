@@ -7,7 +7,6 @@ import os
 import re
 import smtplib
 import threading
-import time
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import parseaddr

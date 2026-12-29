@@ -2,10 +2,8 @@
 
 from config import load_settings
 from core.event_bus import EventBus
-from core.safety import SafetyGate
-from memory.contacts import ContactStore
 from tools.instagram_tools import InstagramClient, register_instagram_tools
-from tools.whatsapp_tools import WhatsAppClient, register_whatsapp_tools
+from tools.whatsapp_tools import WhatsAppClient
 from tools.registry import ToolRegistry
 
 

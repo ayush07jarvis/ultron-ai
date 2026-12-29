@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from config import load_settings
+from core.offline import probe_local_llm
 
 
 def _mask_name(name: str, keep: int = 4) -> str:
@@ -187,62 +188,19 @@ def check_ollama() -> dict[str, Any]:
         s = load_settings()
         base = (getattr(s, "ollama_base_url", "") or "http://127.0.0.1:11434").rstrip("/")
         model = (getattr(s, "ollama_model", "") or "").strip()
-        import httpx
-
-        def _ollama_models(data: dict[str, Any]) -> list[str]:
-            out: list[str] = []
-            for m in (data.get("models") or []):
-                name = m.get("name") or m.get("model") or m.get("id")
-                if name:
-                    out.append(str(name))
-            return out
-
-        def _openai_models(data: dict[str, Any]) -> list[str]:
-            out: list[str] = []
-            for m in (data.get("data") or []):
-                name = m.get("id") or m.get("name")
-                if name:
-                    out.append(str(name))
-            return out
-
-        with httpx.Client(timeout=3.0) as client:
-            # 1) Ollama native endpoint
-            try:
-                r = client.get(base + "/api/tags")
-            except Exception:
-                r = None
-            if r is not None and r.status_code == 200:
-                data = r.json() if r.content else {}
-                models = _ollama_models(data)
-                source = "ollama"
-            else:
-                # 2) OpenAI-compatible endpoint (Magnitude/local servers)
-                models = []
-                source = "openai-compatible"
-                openai_urls = [base + "/v1/models", base + "/models"]
-                rr = None
-                for url in openai_urls:
-                    try:
-                        cand = client.get(url)
-                    except Exception:
-                        continue
-                    if cand.status_code == 200:
-                        rr = cand
-                        break
-                    if rr is None:
-                        rr = cand
-                if rr is None or rr.status_code != 200:
-                    status = rr.status_code if rr is not None else "unreachable"
-                    return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"not ready (HTTP {status}) base={base}"}
-                data = rr.json() if rr.content else {}
-                models = _openai_models(data)
-
-            if not model:
-                return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"running but OLLAMA_MODEL missing; models={len(models)} ({source})"}
-            found = any(model == m or m.startswith(model + ":") or model.startswith(m + ":") for m in models)
-            if found:
-                return {"name": "Offline Core (Ollama)", "status": "PASS", "detail": f"running; model available: {model} ({source})"}
-            return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"running but model not found: {model} (installed={len(models)}, {source})"}
+        probe = probe_local_llm(base, timeout=3.0)
+        if not probe.get("running"):
+            status = probe.get("status")
+            status_text = status if status is not None else "unreachable"
+            return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"not ready (HTTP {status_text}) base={base}"}
+        models = probe.get("models") or []
+        source = probe.get("source") or "unknown"
+        if not model:
+            return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"running but OLLAMA_MODEL missing; models={len(models)} ({source})"}
+        found = any(model == m or m.startswith(model + ":") or model.startswith(m + ":") for m in models)
+        if found:
+            return {"name": "Offline Core (Ollama)", "status": "PASS", "detail": f"running; model available: {model} ({source})"}
+        return {"name": "Offline Core (Ollama)", "status": "WARN", "detail": f"running but model not found: {model} (installed={len(models)}, {source})"}
     except Exception as e:
         msg = str(e).lower()
         if "connect" in msg or "timeout" in msg or "refused" in msg:
@@ -322,7 +280,7 @@ def check_email() -> dict[str, Any]:
         # IMAP reachability
         if imap_host and imap_user and imap_pass:
             try:
-                import imaplib, socket
+                import imaplib
                 port = int(getattr(s, 'imap_port', 993) or 993)
                 use_ssl = bool(getattr(s, 'imap_use_ssl', True))
                 timeout = 5.0

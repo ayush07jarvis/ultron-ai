@@ -19,7 +19,7 @@ import re
 import threading
 import time
 import uuid
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from core.event_bus import EventBus
 from core.user_prefs import UserPrefs

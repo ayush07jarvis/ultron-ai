@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-import pytest
 
 from core.agent import AgentResponse
 from core.event_bus import EventBus

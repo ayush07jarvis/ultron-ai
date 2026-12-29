@@ -11,7 +11,6 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import requests
 
@@ -357,7 +356,6 @@ class TelephonyManager:
     def _generate_call_reply(self, *, session: dict[str, Any], user_text: str, inbound: bool, mode: str = "assistant") -> str:
         # Inbound is sandboxed: no tool execution, no PC control. Outbound is also conversational only.
         purpose = session.get("purpose") or ""
-        instructions = session.get("instructions") or ""
         lower = (user_text or "").lower()
         if inbound:
             if any(x in lower for x in ["password", "otp", "credit card", "bank", "ssn", "secret"]):
